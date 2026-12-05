@@ -1,6 +1,7 @@
 /* The ways in (E7, one button): the token controls' brain button, PF2e HUD's Recall Knowledge button and
  * PF2e's own Recall Knowledge action all open the card when one creature is targeted (world setting
- * `takeOver`; the brain button always does). With nothing targeted the brain button opens "What we know". */
+ * `takeOver`; the brain button always does). With nothing targeted the brain button and PF2e HUD's button
+ * open "What we know" (PF2e HUD's with a "target a creature" note); PF2e's own action rolls as PF2e does. */
 import { ID } from "./ids.mjs";
 import { openCard } from "./card.mjs";
 import { openList } from "./list.mjs";
@@ -9,11 +10,14 @@ import { isCardable } from "./store.mjs";
 
 const creatureTargets = () => [...game.user.targets].filter(t => isCardable(t.actor));
 
-export function openFromTargets({ roller = null, statistic = null, quiet = false } = {}) {
+export function openFromTargets({ roller = null, statistic = null, quiet = false, hint = false } = {}) {
   const t = creatureTargets();
   if (t.length === 1) { openCard({ token: t[0].document, roller, statistic }); return true; }
   if (t.length > 1) { ui.notifications.warn("Target just one creature to recall knowledge about it."); return true; }
-  if (!quiet) openList();
+  if (!quiet) {
+    if (hint) ui.notifications.info("Target a creature first to recall knowledge about it.");
+    openList();
+  }
   return false;
 }
 
@@ -26,16 +30,21 @@ export function controlHook() {
 }
 
 /* PF2e HUD's sidebar button (`data-action="roll-statistic-action"`, `data-key="recall-knowledge"`) rolls by
- * itself; a click caught on the way down opens the card instead when one creature is targeted. */
+ * itself; a click caught on the way down opens the card instead when one creature is targeted, warns when
+ * several are, and opens "What we know" with a "target a creature first" note when nothing is targeted (0.1.1: falling
+ * through to PF2e HUD's own seven-skill roll confused players at the table). */
 export function hudHook() {
   document.addEventListener("click", ev => {
     const b = ev.target?.closest?.('[data-action="roll-statistic-action"][data-key="recall-knowledge"]');
-    if (!b || ev.altKey || !game.settings.get(ID, "takeOver") || creatureTargets().length !== 1) return;   /* Alt-click: PF2e HUD's own roll */
-    ev.preventDefault(); ev.stopImmediatePropagation();
+    if (!b || ev.altKey || !game.settings.get(ID, "takeOver")) return;   /* Alt-click: PF2e HUD's own roll */
     const uuid = b.closest("[data-actor-uuid]")?.dataset.actorUuid;
-    const hudActor = uuid ? fromUuidSync(uuid) : null;
+    const hudActor = (uuid ? fromUuidSync(uuid) : null) ?? canvas.tokens?.controlled?.[0]?.actor ?? null;
+    /* with no creature targeted, PF2e HUD keeps its own roll on an NPC's panel (a GM rolling for a monster)
+     * and when only something without a card is targeted (a hazard) */
+    if (!creatureTargets().length && (game.user.targets.size || (hudActor && hudActor.type !== "character"))) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
     const roller = hudActor?.type === "character" ? hudActor : null;
-    openFromTargets({ roller, statistic: b.dataset.statistic ?? null });
+    openFromTargets({ roller, statistic: b.dataset.statistic ?? null, hint: true });
   }, true);
 }
 

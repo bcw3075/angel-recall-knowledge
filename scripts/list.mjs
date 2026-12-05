@@ -1,5 +1,5 @@
-/* "What we know": every card the party has, opened from the token controls' brain button when nothing
- * is targeted. Players see only cards they have learned something on; a GM sees every card. */
+/* "What we know": every card the party has, opened from the token controls' brain button or PF2e HUD's
+ * Recall Knowledge button when nothing is targeted. Players see only cards they have learned something on; a GM sees every card. */
 import { ID } from "./ids.mjs";
 import { cards } from "./store.mjs";
 import { SECTIONS } from "./sections.mjs";
