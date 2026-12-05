@@ -166,9 +166,11 @@ export function lieLines(card, section, facts, rng = Math.random) {
 
 /* A lie about weaknesses or resistances that the truth now contradicts (the party has since learned
  * something true about that damage type in the other section) is crossed out: "turned out wrong".
- * Changes `c` in place; returns the sections it crossed out. */
-export function settleLies(c, now) {
-  const told = type => lineKnown(c, "weaknesses", `w-${type}`) || lineKnown(c, "resistances", `r-${type}`) || lineKnown(c, "resistances", `i-${type}`);
+ * Only a line the creature really has counts (a known section is "all", which says nothing about types
+ * it doesn't have). Changes `c` in place; returns the sections it crossed out. */
+export function settleLies(c, now, sections) {
+  const has = (k, id) => !!sections?.find(s => s.key === k)?.lines.some(l => l.id === id) && lineKnown(c, k, id);
+  const told = type => has("weaknesses", `w-${type}`) || has("resistances", `r-${type}`) || has("resistances", `i-${type}`);
   const out = [];
   for (const k of ["weaknesses", "resistances"]) {
     const lie = activeLie(c, k);
@@ -201,7 +203,7 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
     if (c.lies[sec] && !c.lies[sec].wrong) { c.lies[sec].wrong = true; c.lies[sec].wrongAt = now; }
     let bonus = null;
     if (degree === D.CS) { bonus = bonusLine(c, sections, sec); if (bonus) knowLine(c, bonus.sec, bonus.id); }
-    settleLies(c, now);
+    settleLies(c, now, sections);
     counted();
     return { card: c, outcome: { kind: "truth", sec, bonus, identifiedNow, degree } };
   }
@@ -210,7 +212,8 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
   ch.crit = true; ch.critAt = now;
   if (!c.identified) { ch.failAt = now; return { card: c, outcome: { kind: "nothing", sec, degree } }; }
   const section = sections.find(s => s.key === sec);
-  const repeat = sectionAll(c, sec) || !!activeLie(c, sec);
+  /* already known (whole, or every line one at a time) or already holding a lie: no new lie */
+  const repeat = sectionAll(c, sec) || !!activeLie(c, sec) || (section.lines.length > 0 && section.lines.every(l => lineKnown(c, sec, l.id)));
   if (!repeat) c.lies[sec] = { lines: lieLines(c, section, facts, rng), by: name, at: now, wrong: false };
   counted();
   return { card: c, outcome: { kind: "lie", sec, degree, repeat } };

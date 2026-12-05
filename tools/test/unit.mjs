@@ -174,7 +174,16 @@ t("the truth in one section crosses out a lie it contradicts in the other (Fable
   assert.equal(card.lies.weaknesses.wrong, false);
   card = A(card, { sec: "resistances", degree: D.S }).card;           /* Ash learns the truth: Resistance fire 5 */
   assert.equal(card.lies.weaknesses.wrong, true);
-  assert.deepEqual(settleLies(card, 20), []);
+  assert.deepEqual(settleLies(card, 20, S), []);
+  /* a known section says nothing about a type the creature doesn't have (review of the Fable fixes) */
+  const c2 = newCard({}); c2.identified = true; c2.known.resistances = "all";
+  c2.lies.weaknesses = { lines: [{ text: "Weakness: cold 5", type: "cold" }], by: "Bo", at: 0, wrong: false };
+  assert.deepEqual(settleLies(c2, 0, S), []); assert.equal(c2.lies.weaknesses.wrong, false);
+});
+t("a critical failure on a section learned line by line tells no new lie (review of the Fable fixes)", () => {
+  const card = newCard({}); card.identified = true; card.known.senses = sec("senses").lines.map(l => l.id);
+  const r = A(card, { key: "cy", name: "Cy", sec: "senses", degree: D.CF });
+  assert.equal(r.outcome.repeat, true); assert.equal(r.card.lies.senses, undefined);
 });
 t("a section whose every line was learned one at a time reads as known (Fable pass 0.1.0)", () => {
   const card = newCard({}); card.known.senses = sec("senses").lines.map(l => l.id);

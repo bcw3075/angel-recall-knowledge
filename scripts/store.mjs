@@ -33,6 +33,16 @@ export function kindOf(actor) {
   src ||= base?.uuid || actor?.uuid || "";
   return String(src).replace(/[^A-Za-z0-9_-]/g, "_");
 }
+/* The GM's page settles a creature's card once, the first time it is used: the decision is kept as the
+ * `kind` flag on its world actor, so a later rename doesn't move it and every page (a player's may lack
+ * the compendium's index) reads the same card. */
+export async function settleKind(actor) {
+  const base = baseActorOf(actor);
+  const src = sourceOf(actor);
+  if (!src || !base || base.pack || !game.actors.has(base.id) || base.getFlag(ID, "kind")) return;
+  const safe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
+  await base.setFlag(ID, "kind", kindOf(actor) === safe(src) ? src : "own").catch(e => console.warn(`${ID} |`, e));
+}
 /* A creature the GM keeps off the cards (disguised, secret): it acts exactly like a non-creature. */
 export const offCards = actor => !!(actor?.getFlag?.(ID, "none") || baseActorOf(actor)?.getFlag?.(ID, "none"));
 /* Only creatures (hazards are a later slice), and not ones the GM keeps off the cards (for players). */
@@ -103,6 +113,7 @@ export async function handleAttempt(data, user) {
   const sec = data.section;
   if (!SECTION_KEYS.includes(sec)) return { ok: false, text: "Unknown section." };
   const slug = String(data.statistic ?? "");
+  await settleKind(target);
   const kind = kindOf(target);
   let loreEase = null;
   if (data.loreRequestId) {
@@ -142,7 +153,7 @@ export async function handleAttempt(data, user) {
   const bonusName = o.bonus ? sectionName(o.bonus.sec) : null;
   const text = outcomeWords(o, roller.name, what, sectionName(sec), bonusName);
   if (o.kind !== "rest" && o.kind !== "exhausted") await postCards({ roller, target, kind, text, o, dc: r.dc, degree: r.degree, total, nat, slug, loreEase, assurance: !!data.assurance, step: r.st.step, sections: r.sections, card: r.card });
-  return { ok: true, text, kind: o.kind === "lie" ? "truth" : o.kind === "locked" ? "nothing" : o.kind };
+  return { ok: true, text, kind: o.kind === "lie" ? "truth" : o.kind === "locked" ? "nothing" : o.kind, cardKind: kind };
 }
 
 async function postCards({ roller, target, kind, text, o, dc, degree, total, nat, slug, loreEase, assurance, step, sections, card }) {
@@ -183,7 +194,11 @@ export async function handleEdit({ op, kind, key, sec, text }) {
     else if (op === "resetTries" && ch) { delete ch.tries; delete ch.lastAt; }
     /* clearing a lie crosses it out for the party ("turned out wrong"); a crossed-out one can then be removed */
     else if (op === "clearLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) { if (card.lies[sec].wrong) delete card.lies[sec]; else { card.lies[sec].wrong = true; card.lies[sec].wrongAt = game.time.worldTime; } }
-    else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; settleLies(card, game.time.worldTime); }
+    else if (op === "show" && SECTION_KEYS.includes(sec)) {
+      card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true;
+      const actor = (card.ref ? await resolveActor(card.ref) : null) ?? (card.src ? await resolveActor(card.src) : null);
+      if (actor) settleLies(card, game.time.worldTime, buildSections(await readFacts(actor, { lore: card.lore })));
+    }
     /* a creature the party already knows well: every section at once */
     else if (op === "showAll") { for (const k of SECTION_KEYS) { card.known[k] = "all"; if (card.lies?.[k]) card.lies[k].wrong = true; } card.identified = true; }
     else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; if (sec === "identity") card.identified = false; }
@@ -196,6 +211,7 @@ export async function handleEdit({ op, kind, key, sec, text }) {
 
 /* A card for a creature nobody has tried yet (the GM's Lore can be written before the fight). */
 export async function ensureCard(target, img) {
+  await settleKind(target);
   const kind = kindOf(target);
   if (cardOf(kind)) return kind;
   await mutate(async all => { all[kind] ??= { ...newCard({ name: target.name, img: img ?? target.img, ref: refOf(target) }), src: sourceOf(target) }; });

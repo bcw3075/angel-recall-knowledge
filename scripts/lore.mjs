@@ -77,7 +77,7 @@ export async function requestLore({ roller, target, targetUuid, slug, section })
   }
   cancelLore();
   /* no ruling in 5 minutes: the question lapses (the GM's page may have closed its popup) */
-  const decision = new Promise(resolve => { pending = { requestId, gmId: gm.id, resolve, timer: setTimeout(() => { if (pending?.requestId === requestId) { pending = null; resolve("unavailable"); } }, 300000) }; });
+  const decision = new Promise(resolve => { pending = { requestId, gmId: gm.id, resolve, timer: setTimeout(() => { if (pending?.requestId === requestId) { pending = null; game.socket.emit(SOCKET, { type: "loreCancel", requestId }); resolve("unavailable"); } }, 300000) }; });
   game.socket.emit(SOCKET, { type: "loreRequest", requestId, actorUuid: roller.uuid, targetUuid, slug, section });
   return { decision: await decision, requestId };
 }

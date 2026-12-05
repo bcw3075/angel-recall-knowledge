@@ -5,7 +5,7 @@ import { ID } from "./ids.mjs";
 import { readFacts } from "./facts.mjs";
 import { buildSections, SECTIONS, sectionName } from "./sections.mjs";
 import { newCard, charState, sectionView, activeLie, lineKnown, sectionAll, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
-import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf } from "./store.mjs";
+import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
 import { requestLore, cancelLore } from "./lore.mjs";
 
@@ -25,10 +25,10 @@ export function refreshCards({ clock = false } = {}) {
 }
 
 /* Open the card for a token or actor (a GM, or a player with a target). */
-export async function openCard({ token = null, actor = null, roller = null, statistic = null } = {}) {
+export async function openCard({ token = null, actor = null, roller = null, statistic = null, kind = null } = {}) {
   actor = token?.actor ?? actor;
   if (!isCardable(actor)) { ui.notifications.warn("Target one creature to recall knowledge about it."); return null; }
-  const kind = kindOf(actor);
+  kind ??= kindOf(actor);   /* "What we know" and the chat button name the card itself */
   let app = apps.get(kind);
   if (!app) { app = new CardApp({ kind, actor, token }); apps.set(kind, app); }
   else { app.actor = actor; app.token = token; app.facts = null; }
@@ -44,7 +44,7 @@ export async function openKind(kind) {
   /* the world actor it was last seen as, else its compendium entry (the world actor may be deleted) */
   const actor = (card?.ref ? await resolveActor(card.ref) : null) ?? (card?.src ? await resolveActor(card.src) : null);
   if (!actor) { ui.notifications.warn("That creature's sheet isn't in this world any more."); return null; }
-  return openCard({ actor });
+  return openCard({ actor, kind });
 }
 
 /* Who can ask: the party's characters (a GM: all of them; a player: their own); without a party, a
@@ -145,8 +145,9 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
 
   wrongHTML(s, lines) {
     let texts = lines.map(l => l.text).filter(Boolean);   /* the made-up lines; the true ones it kept show as they are */
-    /* a lie that only left things out said there was nothing (more) to know */
-    if (!texts.length) texts = [lines.length ? "Nothing more notable" : "Nothing notable"];
+    /* a lie that only left things out said there was nothing (more) to know: struck only when it did leave something out */
+    const kept = new Set(lines.map(l => l.id).filter(Boolean));
+    if (!texts.length && s.lines.some(l => !kept.has(l.id))) texts = [kept.size ? "Nothing more notable" : "Nothing notable"];
     return texts.map(t => `<div class="rk-wrong"><s>${esc(t)}</s> turned out wrong</div>`).join("");
   }
 
@@ -261,7 +262,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
   }
 
   /* the token it was opened for while that token still exists, else the actor */
-  targetUuid() { return (this.token && fromUuidSync(this.token.uuid) ? this.token.uuid : null) ?? this.actor.uuid; }
+  targetUuid() { return (this.token && fromUuidSync(this.token.uuid) ? this.token.uuid : null) ?? refOf(this.actor); }
   actorFlag(f) { return baseActorOf(this.actor)?.getFlag?.(ID, f); }
   clockSig() {
     const card = cardOf(this.kind);
@@ -328,6 +329,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
         res = r ? await request("attempt", { ...base, ...r }) : { text: "The roll was cancelled." };
       }
       this.message = res?.text ?? null;
+      if (res?.cardKind && res.cardKind !== this.kind) { const { token, actor, message } = this; await this.close(); const app = await openCard({ token, actor, kind: res.cardKind }); if (app) { app.message = message; app.render(); } return; }
     } catch (e) {
       console.error(`${ID} |`, e);
       this.message = "The roll failed (the console says why).";
