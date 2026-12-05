@@ -28,7 +28,8 @@ export function kindOf(actor) {
   if (!flag) {
     const s = sourceOf(actor);
     const entry = s ? fromUuidSync(s) : null;   /* a compendium index entry carries its name */
-    if (s && (!entry?.name || plainName(entry.name) === plainName(base?.name ?? actor?.name))) src = s;
+    /* still named for its entry ("Goblin Warrior A", "Elite Goblin Warrior") shares; renamed away ("Lord Vex") doesn't */
+    if (s && (!entry?.name || plainName(base?.name ?? actor?.name).includes(plainName(entry.name)))) src = s;
   }
   src ||= base?.uuid || actor?.uuid || "";
   return String(src).replace(/[^A-Za-z0-9_-]/g, "_");
