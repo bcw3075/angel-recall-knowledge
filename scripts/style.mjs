@@ -5,11 +5,12 @@ const CSS = `
 .${ID}-card .window-content { padding: 0; background: #1d1a17; color: #efe6d8; }
 .${ID}-card .rk-wrap { display: flex; gap: 14px; height: 100%; padding: 12px; box-sizing: border-box; font-family: var(--font-body, Signika), sans-serif; }
 .${ID}-card .rk-card { flex: 1 1 60%; min-width: 0; overflow-y: auto; background: #f4ecdd; color: #2a211a; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.${ID}-card .rk-head, .${ID}-card .rk-hint { flex-shrink: 0; }
 .${ID}-card .rk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; border-bottom: 3px solid #7a1f1f; padding-bottom: 6px; }
 .${ID}-card .rk-head h1 { margin: 0; border: 0; font-size: 22px; color: #5b1414; font-family: var(--font-header, Modesto Condensed), serif; }
 .${ID}-card .rk-head span { font-size: 12px; color: #6b5a48; }
 .${ID}-card .rk-hint { margin: 0; font-size: 12px; color: #6b5a48; }
-.${ID}-card .rk-sec { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 7px; min-height: 52px; background: #fbf6ec; border: 2px solid #e2d4bd; cursor: pointer; }
+.${ID}-card .rk-sec { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 7px; min-height: 52px; flex-shrink: 0; background: #fbf6ec; border: 2px solid #e2d4bd; cursor: pointer; }
 .${ID}-card .rk-sec:hover { border-color: #b98c5a; }
 .${ID}-card .rk-sec:focus-visible { outline: 3px solid #f2b84b; outline-offset: 1px; }
 .${ID}-card .rk-sec.rk-picked { background: #efdcc0; border-color: #7a1f1f; }

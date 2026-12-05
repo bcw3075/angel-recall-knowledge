@@ -95,7 +95,8 @@ export async function readFacts(actor, { lore = "" } = {}) {
   const skills = skillKeys.map(k => ({ label: actor.skills?.[k]?.label ?? k, mod: actor.skills?.[k] ? steady(actor.skills[k], actor.skills[k].mod) : s.skills?.[k]?.base ?? 0 }));
   const langs = (s.details?.languages?.value ?? []).map(l => loc(CONFIG.PF2E.languages?.[l]) || l);
   if (s.details?.languages?.details) langs.push(plain(s.details.languages.details));
-  const about = plain(s.details?.publicNotes).slice(0, 600);
+  /* enriched first: PF2e's notes carry links (@UUID[...]) that read as raw text otherwise (seen live 0.1.0) */
+  const about = plain(await enrich(s.details?.publicNotes, actor)).slice(0, 600);
   return {
     name: actor.name, level: actor.level ?? s.details?.level?.value ?? 0, hazard: actor.type === "hazard",
     size: loc(CONFIG.PF2E.actorSizes?.[s.traits?.size?.value]) || "",

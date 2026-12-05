@@ -225,6 +225,8 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
 export function outcomeWords(o, who, what, sectionName, bonusName) {
   if (o.kind === "truth" || o.kind === "lie") {
     const more = o.kind === "truth" && o.bonus && bonusName ? `, and a little about its ${bonusName.toLowerCase()}` : "";
+    /* "What it is" reads as a clause: "Ash recalls what the Hydra is" */
+    if (o.sec === "identity") return `${who} recalls what ${what} is${more}.`;
     return `${who} recalls ${what}'s ${sectionName.toLowerCase()}${more}.`;
   }
   if (o.kind === "exhausted") return `${who} has recalled all they can about ${what} for now.`;

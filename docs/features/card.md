@@ -29,7 +29,8 @@ The card window: the creature's whole stat block, every section the party hasn't
 - A window whose token has been deleted asks about the world actor (`refOf`).
 - A section whose every line was learned one at a time (critical successes' extra lines) reads as known.
 - A crossed-out lie that left something out shows "Nothing notable" (or "Nothing more notable") struck through, "turned out wrong"; one that left nothing out shows no struck line (it was true).
-- The public notes (`publicNotes`) leave out the GM's secret blocks.
+- The public notes (`publicNotes`) are enriched first (their links read as raw `@UUID[...]` text otherwise, seen live) and leave out the GM's secret blocks.
+- Each section keeps its full height in the scrolling card (`flex-shrink: 0`; without it the sections were squeezed and their lines clipped, seen live).
 - The GM's Lore lines are keyed by their own text (`textKey`), so adding or removing a line never moves what the party knows (0.1.0 review).
 - The asking side: the character (the party's characters, a player only their own; the controlled token first), the skills PF2e's `identificationDCs` names (its skills) with Confident / Uncertain / Unfamiliar against the DC this try would have, the character's Assurance for those skills (its fixed result), every Lore ("GM decides"), then Recall Knowledge. A resting character, or one past incredibly hard, gets the reason instead of the choices.
 - Styles are put into the page by `injectStyle` (a module's .css file is cached by the browser across releases).

@@ -191,6 +191,10 @@ t("a section whose every line was learned one at a time reads as known (Fable pa
   card.known.senses = card.known.senses.slice(1);
   assert.equal(sectionView(card, sec("senses")).state, "partial");
 });
+t("what it is reads as a clause, the same for a lie (live test 0.1.0)", () => {
+  assert.equal(outcomeWords({ kind: "truth", sec: "identity" }, "Ash", "Hydra", "What it is"), "Ash recalls what Hydra is.");
+  assert.equal(outcomeWords({ kind: "lie", sec: "identity" }, "Ash", "Hydra", "What it is"), "Ash recalls what Hydra is.");
+});
 t("unknown section names throw", () => { assert.throws(() => A(newCard({}), { sec: "nope", degree: D.S })); });
 
 console.log(`${n} unit test groups passed`);

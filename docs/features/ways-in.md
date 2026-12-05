@@ -14,7 +14,7 @@ How a card opens: the brain button, PF2e HUD's Recall Knowledge button, PF2e's o
 
 ## How it works
 - The token controls get a brain tool (`getSceneControlButtons`, button): one creature targeted opens its card, more than one warns, none opens "What we know".
-- PF2e HUD's sidebar button (`[data-action="roll-statistic-action"][data-key="recall-knowledge"]`) is caught by a click listener on the document in the capture phase, before the HUD's own handler; with one creature targeted it opens the card instead (with the HUD's character chosen when the button sits in its sheet).
+- PF2e HUD's sidebar button (`[data-action="roll-statistic-action"][data-key="recall-knowledge"]`) is caught by a click listener on the document in the capture phase, before the HUD's own handler; with one creature targeted it opens the card instead (the character is the controlled one: PF2e HUD 2.57.1's token sidebar names no actor on the button, seen live 0.1.0).
 - PF2e's `recall-knowledge` action's `use` is wrapped on the action object: with one creature targeted and no module mark on the call, it opens the card and returns `[]`; the module's own roll passes the mark (`MARK` in roll.mjs) and goes through.
 - `rowsFor` lists cards: players see one only once they know something on it (its name only once identified).
 

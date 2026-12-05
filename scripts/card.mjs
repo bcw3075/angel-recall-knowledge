@@ -317,7 +317,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       if (how === "lore") {
         this.waitingLore = true; this.render();
         const { decision, requestId } = await requestLore({ roller, target: this.actor, targetUuid: base.targetUuid, slug, section: this.picked });
-        this.waitingLore = false;
+        this.waitingLore = false; this.render();   /* the ruling is in: no more "Waiting for the GM" */
         if (decision === "easy" || decision === "very-easy") {
           const r = await rollCheck({ roller, target: this.actor, slug, event: ev });
           res = r ? await request("attempt", { ...base, ...r, loreRequestId: requestId }) : { text: "The roll was cancelled." };
