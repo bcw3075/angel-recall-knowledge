@@ -109,8 +109,10 @@ export function sectionView(card, section) {
 
 /* ---- the lie (rk-7, rk-11): believable, never contradicting a line the party already knows ---- */
 const COMMON_TYPES = ["fire", "cold", "electricity", "acid", "sonic", "slashing", "piercing", "bludgeoning"];
-/* Angel's guess near GM Core's low weakness and resistance values by level. */
-export const lieValue = level => Math.max(2, Math.ceil(Number(level ?? 0) / 2) + 2);
+/* GM Core's minimum weakness and resistance by level, -1 to 24 (Building Creatures, "Immunities,
+ * Weaknesses, and Resistances", read on Archives of Nethys 2026-12-05). */
+const IWR_MIN = [1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+export const lieValue = level => IWR_MIN[Math.min(25, Math.max(0, Math.round(Number(level ?? 0)) + 1))];
 const SWAP = { piercing: "slashing", slashing: "bludgeoning", bludgeoning: "piercing", fire: "cold", cold: "fire", electricity: "acid", acid: "electricity", sonic: "force", force: "sonic", poison: "acid", mental: "sonic", spirit: "force", vitality: "void", void: "vitality" };
 const pick = (a, rng) => (a.length ? a[Math.floor(rng() * a.length) % a.length] : undefined);
 

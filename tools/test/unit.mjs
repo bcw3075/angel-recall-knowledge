@@ -126,7 +126,7 @@ t("a lie never contradicts what the party knows", () => {
   const atk = lieLines(newCard({}), sec("attacks"), facts, () => 0);
   assert.equal(atk[0].text, "Melee Fangs +14 (reach 10 feet), 2d6+7 slashing");
   assert.deepEqual(lieLines(newCard({}), sec("abilities"), facts, () => 0), [], "abilities: the lie says there is nothing");
-  assert.equal(lieValue(6), 5); assert.equal(lieValue(1), 3);
+  assert.equal(lieValue(6), 5); assert.equal(lieValue(1), 2); assert.equal(lieValue(-1), 1); assert.equal(lieValue(30), 13);
 });
 t("follow-ups get harder, then nothing more until a rest (rk-13)", () => {
   let card = newCard({});

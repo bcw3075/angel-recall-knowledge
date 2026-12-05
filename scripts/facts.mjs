@@ -64,17 +64,9 @@ export async function readFacts(actor, { lore = "" } = {}) {
     (a.system.actionType?.value === "reaction" ? reactions : abilities).push(entry);
   }
   const effectName = e => actor.items.find(i => i.slug === e)?.name ?? loc(CONFIG.PF2E.attackEffects?.[e]) ?? e;
-  /* a strike's bonus from PF2e's prepared strike (elite and weak included), else the item's own; an elite's
-   * or weak creature's damage moves by 2 (PF2e's adjustment; the items keep the plain numbers) */
+  /* a strike's bonus from PF2e's prepared strike (elite and weak included; the item keeps the plain
+   * bonus), else the item's own; its damage rolls are already adjusted (read live 2026-12-05) */
   const strikeOf = m => (s.actions ?? []).find(a => a.item?.id === m.id);
-  const dmgAdj = actor.isElite ? 2 : actor.isWeak ? -2 : 0;
-  const adjFormula = f => {
-    if (!dmgAdj || !f) return f;
-    const m = String(f).match(/^(.*?)\s*([+-])\s*(\d+)\s*$/);
-    const n = m ? (m[2] === "-" ? -1 : 1) * Number(m[3]) + dmgAdj : dmgAdj;
-    const head = m ? m[1] : String(f);
-    return n ? `${head}${n > 0 ? "+" : "-"}${Math.abs(n)}` : head;
-  };
   const attacks = (items.melee ?? []).map(m => {
     const t = m.system.traits?.value ?? [];
     const reach = t.find(x => /^reach-\d+/.test(x));
@@ -84,7 +76,7 @@ export async function readFacts(actor, { lore = "" } = {}) {
       name: m.name, bonus: st?.totalModifier != null ? steady(st, st.totalModifier) : Number(m.system.bonus?.value ?? 0), ranged: !!m.isRanged,
       range: m.isRanged && inc ? `range increment ${inc} feet` : m.isRanged && max ? `range ${max} feet` : reach ? `reach ${reach.split("-")[1]} feet` : "",
       traits: t.filter(x => !/^reach-\d+/.test(x) && !/^range-/.test(x)).map(traitLabel),
-      damage: Object.values(m.system.damageRolls ?? {}).map((d, i) => ({ formula: i === 0 ? adjFormula(d.damage) : d.damage, type: d.damageType })),
+      damage: Object.values(m.system.damageRolls ?? {}).map(d => ({ formula: d.damage, type: d.damageType })),
       effects: (m.system.attackEffects?.value ?? []).map(effectName),
     };
   });
