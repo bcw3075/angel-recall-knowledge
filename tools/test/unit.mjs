@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { buildSections, SECTION_KEYS, attackText, damageText, slugOf } from "../../scripts/sections.mjs";
+import { buildSections, SECTION_KEYS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
 import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
 
 let n = 0; const t = (name, f) => { try { f(); n++; } catch (e) { console.error(`FAIL: ${name}`); throw e; } };
@@ -23,7 +23,7 @@ t("licence notice travels with the Assistant's code", () => {
 
 /* a hydra-like creature, from PF2e's Monster Core data as read live 2026-12-05, plus made-up resistances */
 const facts = {
-  name: "Hydra", level: 6, size: "Huge", rarity: "common", types: ["Beast"], traits: ["Beast"], falseTypes: ["Undead", "Fey", "Dragon"], about: "Multiheaded serpentine beasts.",
+  name: "Hydra", level: 6, size: "Huge", rarity: "common", types: ["Beast"], traits: ["Beast"], falseTraits: ["Amphibious", "Mindless"], about: "Multiheaded serpentine beasts.",
   ac: 23, hp: 90, hpDetails: "hydra regeneration", hardness: 0, saves: { fortitude: 15, reflex: 12, will: 10 }, allSaves: "",
   weaknesses: [{ type: "slashing", value: 5, label: "slashing 5", typeLabel: "slashing", invertible: true }],
   resistances: [{ type: "fire", value: 5, label: "fire 5", typeLabel: "fire", invertible: true }],
@@ -145,6 +145,28 @@ t("a critical success's bonus skips a lied section", () => {
 t("an empty section, known, reads as known with no lines", () => {
   const { card } = A(newCard({}), { sec: "spells", degree: D.S });
   const v = sectionView(card, sec("spells")); assert.equal(v.state, "all"); assert.equal(v.lines.length, 0);
+});
+t("the GM's Lore lines are keyed by their text (review 0.1.0)", () => {
+  const a = buildSections({ ...facts, lore: ["One.", "Two."] }).find(s => s.key === "lore").lines.map(l => l.id);
+  const b = buildSections({ ...facts, lore: ["New first.", "One.", "Two."] }).find(s => s.key === "lore").lines.map(l => l.id);
+  assert.deepEqual(b.slice(1), a); assert.equal(a[0], `l-${textKey("One.")}`);
+});
+t("the identity lie adds a trait that is no creature type (review 0.1.0)", () => {
+  const card = A(newCard({}), { key: "bo", name: "Bo", sec: "weaknesses", degree: D.S }).card;   /* identified: the name line known */
+  const lie = lieLines(card, sec("identity"), facts, () => 0);
+  assert.deepEqual(lie, [{ id: "name" }, { text: "Traits: Beast, Amphibious" }]);
+});
+t("a critical failure on a known section tells no new lie and says so (review 0.1.0)", () => {
+  let card = A(newCard({}), { key: "bo", name: "Bo", sec: "weaknesses", degree: D.S }).card;
+  const r = A(card, { sec: "weaknesses", degree: D.CF });
+  assert.equal(r.outcome.kind, "lie"); assert.equal(r.outcome.repeat, true); assert.equal(r.card.lies.weaknesses, undefined);
+});
+t("a crossed-out lie still shows, struck, on a section not yet known (review 0.1.0)", () => {
+  let card = A(newCard({}), { key: "bo", name: "Bo", sec: "identity", degree: D.S }).card;
+  card = A(card, { sec: "weaknesses", degree: D.CF }).card;
+  card.lies.weaknesses.wrong = true;
+  const v = sectionView(card, sec("weaknesses"));
+  assert.equal(v.state, "hidden"); assert.deepEqual(v.wrong, [{ text: "Weakness: fire 5" }]);
 });
 t("unknown section names throw", () => { assert.throws(() => A(newCard({}), { sec: "nope", degree: D.S })); });
 

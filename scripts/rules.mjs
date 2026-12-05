@@ -99,10 +99,10 @@ export function sectionView(card, section) {
     const lie = card.lies?.[key];
     return { state: "all", lines: section.lines, wrong: lie?.wrong ? lie.lines : null };
   }
-  const lie = activeLie(card, key);
-  if (lie) return { state: "all", lines: null, lieLines: lie.lines, wrong: null };
+  const lie = card.lies?.[key];
+  if (lie && !lie.wrong) return { state: "all", lines: null, lieLines: lie.lines, wrong: null };
   const lines = section.lines.filter(l => lineKnown(card, key, l.id));
-  return { state: lines.length ? "partial" : "hidden", lines, wrong: null };
+  return { state: lines.length ? "partial" : "hidden", lines, wrong: lie?.wrong ? lie.lines : null };
 }
 
 /* ---- the lie (rk-7, rk-11): believable, never contradicting a line the party already knows ---- */
@@ -151,7 +151,8 @@ export function lieLines(card, section, facts, rng = Math.random) {
       } else if (key === "skills" && l.id === "skills") {
         fake.push({ text: `Skills: ${(d.skills ?? []).map(s => `${s.label} ${sign(Number(s.mod) - 3)}`).join(", ")}` });
       } else if (key === "identity" && l.id === "traits") {
-        const t = pick((facts.falseTypes ?? []).filter(x => !(d.traits ?? []).includes(x)), rng);
+        /* a false trait that isn't a creature type: the header and the name line show the types */
+        const t = pick((facts.falseTraits ?? []).filter(x => !(d.traits ?? []).includes(x)), rng);
         const words = [d.rarity && d.rarity !== "common" ? d.rarity[0].toUpperCase() + d.rarity.slice(1) : null, ...(d.traits ?? []), t].filter(Boolean);
         fake.push({ text: `Traits: ${words.join(", ")}` });
       }
@@ -193,9 +194,10 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
   ch.crit = true; ch.critAt = now;
   if (!c.identified) { ch.failAt = now; return { card: c, outcome: { kind: "nothing", sec, degree } }; }
   const section = sections.find(s => s.key === sec);
-  if (!sectionAll(c, sec) && !activeLie(c, sec)) c.lies[sec] = { lines: lieLines(c, section, facts, rng), by: name, at: now, wrong: false };
+  const repeat = sectionAll(c, sec) || !!activeLie(c, sec);
+  if (!repeat) c.lies[sec] = { lines: lieLines(c, section, facts, rng), by: name, at: now, wrong: false };
   counted();
-  return { card: c, outcome: { kind: "lie", sec, degree } };
+  return { card: c, outcome: { kind: "lie", sec, degree, repeat } };
 }
 
 /* What the player is told (the lie and a locked try read exactly like a success and a failure). */

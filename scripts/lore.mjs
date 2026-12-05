@@ -96,7 +96,7 @@ export function registerLore() {
   onSocket("loreReply", (msg, senderId) => {
     if (!pending || msg.userId !== game.user.id || msg.requestId !== pending.requestId) return;
     if (senderId !== game.users.activeGM?.id) return;
-    if (!["easy", "very-easy", "declined"].includes(msg.decision)) return;
+    if (!["easy", "very-easy", "declined", "unavailable"].includes(msg.decision)) return;
     const p = pending; pending = null; p.resolve(msg.decision);
   });
   onSocket("loreCancel", (msg, senderId) => {
@@ -109,8 +109,9 @@ export function registerLore() {
     const sender = game.users.get(senderId);
     const roller = await resolveActor(msg.actorUuid);
     const target = await resolveActor(msg.targetUuid);
-    if (!sender || !roller?.testUserPermission(sender, "OWNER") || !target) return;
-    if (roller.skills?.[msg.slug]?.lore !== true) return;
+    const refuse = () => { game.socket.emit(SOCKET, { type: "loreReply", requestId: msg.requestId, userId: senderId, decision: "unavailable" }); };
+    if (!sender || !roller?.testUserPermission(sender, "OWNER") || !target) { refuse(); return; }
+    if (roller.skills?.[msg.slug]?.lore !== true) { refuse(); return; }
     const p = prompt(await promptData({ roller, target, slug: msg.slug, section: msg.section }));
     open.set(msg.requestId, { senderId, close: p.close });
     const d = await p.decision;

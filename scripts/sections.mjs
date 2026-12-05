@@ -19,6 +19,11 @@ export const SECTIONS = [
 export const SECTION_KEYS = SECTIONS.map(([k]) => k);
 export const sectionName = key => (SECTIONS.find(([k]) => k === key) ?? [key, key])[1];
 
+export function textKey(s) {
+  let h = 5381;
+  for (const ch of String(s)) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0;
+  return h.toString(36);
+}
 export const sign = n => (Number(n) >= 0 ? `+${Number(n)}` : `${Number(n)}`);
 export const slugOf = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x";
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -78,7 +83,8 @@ export function buildSections(f) {
   if (f.skills?.length) add("skills", "skills", `Skills: ${list(f.skills.map(s => `${s.label} ${sign(s.mod)}`))}`, { data: { skills: f.skills } });
   if (f.languages?.length) add("skills", "languages", `Languages: ${list(f.languages)}`);
 
-  (f.lore ?? []).forEach((text, i) => add("lore", `l-${i}`, text));
+  /* keyed by the text itself, so adding or removing a line never moves what the party knows */
+  for (const text of f.lore ?? []) add("lore", `l-${textKey(text)}`, text);
 
   /* unique ids within a section (two abilities with one name) */
   for (const lines of Object.values(out)) {

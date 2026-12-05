@@ -79,8 +79,13 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const top = content.querySelector(".rk-card")?.scrollTop ?? 0;
     const side = content.querySelector(".rk-side")?.scrollTop ?? 0;
     const opened = [...content.querySelectorAll("details[open]")].map(d => d.dataset.line);
+    /* the GM's unsaved Lore and the caret survive a redraw (the clock redraws open cards) */
+    const ta = content.querySelector("textarea[data-lore]");
+    const draft = ta && this.loreDirty ? { value: ta.value, focus: document.activeElement === ta, start: ta.selectionStart, end: ta.selectionEnd } : null;
     content.innerHTML = html;
     for (const d of content.querySelectorAll("details")) if (opened.includes(d.dataset.line)) d.open = true;
+    const nta = content.querySelector("textarea[data-lore]");
+    if (draft && nta) { nta.value = draft.value; if (draft.focus) { nta.focus(); nta.setSelectionRange(draft.start, draft.end); } }
     const c = content.querySelector(".rk-card"); if (c) c.scrollTop = top;
     const s = content.querySelector(".rk-side"); if (s) s.scrollTop = side;
     this.wire(content);
@@ -118,12 +123,13 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       if (v.wrong) body += this.wrongHTML(s, v.wrong);
     } else {
       body = v.lines.map(l => this.lineHTML(l)).join("") + `<div class="rk-smudge" aria-hidden="true"><div style="width:92%"></div><div style="width:74%"></div></div>`;
+      if (v.wrong) body += this.wrongHTML(s, v.wrong);
     }
     return `<section class="rk-sec${picked}" data-sec="${s.key}" tabindex="0" role="button" aria-label="Ask about ${esc(s.name)}"><div class="rk-sec-head"><span class="rk-sec-name">${esc(s.name)}</span><span class="rk-sec-status">${status}</span></div>${body}</section>`;
   }
 
   wrongHTML(s, lines) {
-    const texts = lines.map(l => (l.id ? null : l.text)).filter(Boolean);
+    const texts = lines.map(l => l.text).filter(Boolean);   /* the made-up lines; the true ones it kept show as they are */
     if (!texts.length) return "";
     return texts.map(t => `<div class="rk-wrong"><s>${esc(t)}</s> turned out wrong</div>`).join("");
   }
@@ -138,7 +144,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     let body = s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden")).join("") : `<div class="rk-line ${all ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
-      body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party (turned out wrong)" : `The party believes (a lie from ${esc(lie.by)}'s critical failure)`}: ${esc(lines.join(" / ") || "Nothing notable.")} <button type="button" class="rk-small" data-gm="clearLie" data-sec="${s.key}">Clear the lie</button></div>`;
+      body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party (turned out wrong)" : `The party believes (a lie from ${esc(lie.by)}'s critical failure)`}: ${esc(lines.join(" / ") || "Nothing notable.")} <button type="button" class="rk-small" data-gm="clearLie" data-sec="${s.key}">${lie.wrong ? "Remove the crossed-out lines" : "Cross the lie out"}</button></div>`;
     }
     if (s.key === "lore") body += `<textarea data-lore placeholder="Your own lore for this kind of creature: one fact a line. Players learn it like any other section.">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" class="rk-small" data-lore-save>Save the Lore</button></div>`;
     const bar = `<div class="rk-gmbar">${all ? `<button type="button" class="rk-small" data-gm="hide" data-sec="${s.key}">Hide from the party</button>` : `<button type="button" class="rk-small" data-gm="show" data-sec="${s.key}">Show to the party</button>`}</div>`;
@@ -221,6 +227,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     root.querySelector("[data-cancel-lore]")?.addEventListener("click", () => { cancelLore(); });
     root.querySelector("[data-as-player]")?.addEventListener("change", ev => { this.asPlayer = ev.target.checked; this.render(); });
     for (const b of root.querySelectorAll("[data-gm]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.gmEdit(b.dataset.gm, b.dataset); });
+    root.querySelector("textarea[data-lore]")?.addEventListener("input", () => { this.loreDirty = true; });
     root.querySelector("[data-lore-save]")?.addEventListener("click", ev => { ev.stopPropagation(); this.saveLore(root.querySelector("textarea[data-lore]")?.value ?? ""); });
   }
 
@@ -239,7 +246,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
   async saveLore(text) {
     if (!cardOf(this.kind)) await request("ensure", { targetUuid: this.targetUuid(), img: this.img() });
     const r = await request("edit", { op: "setLore", kind: this.kind, text });
-    if (r?.ok) ui.notifications.info("Lore saved.");
+    if (r?.ok) { this.loreDirty = false; ui.notifications.info("Lore saved."); this.render(); }
   }
 
   async roll(ev) {
@@ -248,7 +255,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     if (!roller) return;
     if (!game.users.activeGM) { this.message = "Recall Knowledge needs a GM online."; this.render(); return; }
     const [how, slug] = this.choice.split(":");
-    const base = { targetUuid: this.targetUuid(), actorUuid: roller.uuid, section: this.picked, statistic: slug, img: this.img() };
+    const base = { targetUuid: this.targetUuid(), actorUuid: roller.uuid, section: this.picked, statistic: slug };
     this.busy = true; this.message = null; this.render();
     try {
       let res;

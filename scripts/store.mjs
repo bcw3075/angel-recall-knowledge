@@ -26,7 +26,8 @@ export const charKey = actor => (actor?.isToken ? actor.token?.actorId : actor?.
 
 export async function resolveActor(uuid) {
   if (typeof uuid !== "string" || !uuid) return null;
-  const doc = fromUuidSync(uuid) ?? (await fromUuid(uuid).catch(() => null));
+  let doc = fromUuidSync(uuid);
+  if (!doc?.documentName) doc = await fromUuid(uuid).catch(() => null);   /* a compendium uuid answers an index entry */
   return doc?.actor ?? (doc?.documentName === "Actor" ? doc : null);
 }
 
@@ -77,6 +78,11 @@ export async function handleAttempt(data, user) {
   const target = await resolveActor(data?.targetUuid);
   const roller = await resolveActor(data?.actorUuid);
   if (!target || !["npc", "hazard"].includes(target.type)) return { ok: false, text: "That creature can't be found." };
+  /* a player may ask about a creature they can see (a token not hidden), or one whose card the party already has */
+  const tokenDoc = fromUuidSync(data.targetUuid);
+  const isToken = tokenDoc?.documentName === "Token";
+  if (!user.isGM && (isToken ? tokenDoc.hidden : !cardOf(kindOf(target)))) return { ok: false, text: "That creature can't be found." };
+  const img = (isToken ? tokenDoc.texture?.src : null) ?? target.prototypeToken?.texture?.src ?? target.img;
   if (!roller || !(user.isGM || roller.testUserPermission(user, "OWNER"))) return { ok: false, text: "You don't own that character." };
   const sec = data.section;
   if (!SECTION_KEYS.includes(sec)) return { ok: false, text: "Unknown section." };
@@ -103,8 +109,8 @@ export async function handleAttempt(data, user) {
   const now = game.time.worldTime;
   const key = charKey(roller);
   const r = await mutate(async all => {
-    const card = all[kind] ?? newCard({ name: target.name, img: data.img ?? target.prototypeToken?.texture?.src ?? target.img, ref: refOf(target) });
-    card.name = target.name; card.ref = refOf(target); if (data.img) card.img = data.img;
+    const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
+    card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img;
     const st = charState(card, key, now);
     const dc = dcFor(base, st.step);
     const degree = degreeOf(total, dc, nat);
@@ -131,8 +137,8 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
     flags,
   });
   const stat = roller.skills?.[slug]?.label ?? slug;
-  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
-  const lie = o.kind === "lie" ? card.lies?.[o.sec] : null;
+  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: o.repeat ? `a critical failure on ${sectionName(o.sec)}, which the party already knows or already holds a lie about: nothing changed (shown to the party like a success)` : `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
+  const lie = o.kind === "lie" && !o.repeat ? card.lies?.[o.sec] : null;
   const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable" : "";
   await ChatMessage.implementation.create({
     speaker: { alias: "Recall Knowledge" },
@@ -153,7 +159,8 @@ export async function handleEdit({ op, kind, key, sec, text }) {
     if (op === "unlock" && ch) { delete ch.crit; delete ch.critAt; delete ch.failAt; }
     else if (op === "endRest" && ch) delete ch.failAt;
     else if (op === "resetTries" && ch) { delete ch.tries; delete ch.lastAt; }
-    else if (op === "clearLie" && SECTION_KEYS.includes(sec)) delete card.lies?.[sec];
+    /* clearing a lie crosses it out for the party ("turned out wrong"); a crossed-out one can then be removed */
+    else if (op === "clearLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) { if (card.lies[sec].wrong) delete card.lies[sec]; else { card.lies[sec].wrong = true; card.lies[sec].wrongAt = game.time.worldTime; } }
     else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; }
     else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; if (sec === "identity") card.identified = false; }
     else if (op === "setLore") card.lore = String(text ?? "").slice(0, 8000);
@@ -187,7 +194,7 @@ export function request(type, data, timeoutMs = 30000) {
 async function route(msg, user) {
   if (msg.type === "attempt") return handleAttempt(msg.data, user);
   if (msg.type === "edit") return user.isGM ? handleEdit(msg.data) : { ok: false };
-  if (msg.type === "ensure") { const t = await resolveActor(msg.data?.targetUuid); return t && user.isGM ? { ok: true, kind: await ensureCard(t, msg.data?.img) } : { ok: false }; }
+  if (msg.type === "ensure") { const t = user.isGM ? await resolveActor(msg.data?.targetUuid) : null; return t ? { ok: true, kind: await ensureCard(t, msg.data?.img) } : { ok: false }; }
   return { ok: false };
 }
 

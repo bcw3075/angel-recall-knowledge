@@ -5,6 +5,9 @@ import { ID } from "./ids.mjs";
  * critical failure's false type comes from. */
 export const CREATURE_TYPES = ["aberration", "animal", "astral", "beast", "celestial", "construct", "dragon", "dream", "elemental", "ethereal", "fey", "fiend", "fungus", "humanoid", "monitor", "ooze", "plant", "shade", "spirit", "time", "undead"];
 
+/* Traits a critical failure's lie may add to "what it is": believable, never a creature type. */
+export const FALSE_TRAITS = ["amphibious", "aquatic", "mindless", "fire", "cold", "earth", "air", "water"];
+
 const loc = k => (k ? game.i18n.localize(k) : "");
 const traitLabel = t => loc(CONFIG.PF2E.creatureTraits?.[t] ?? CONFIG.PF2E.npcAttackTraits?.[t] ?? CONFIG.PF2E.actionTraits?.[t]) || t;
 const plain = html => { const d = document.createElement("div"); d.innerHTML = String(html ?? ""); return (d.textContent ?? "").replace(/\s+/g, " ").trim(); };
@@ -87,7 +90,7 @@ export async function readFacts(actor, { lore = "" } = {}) {
     rarity: s.traits?.rarity ?? "common",
     types: traits.filter(t => CREATURE_TYPES.includes(t)).map(traitLabel),
     traits: traits.map(traitLabel),
-    falseTypes: CREATURE_TYPES.filter(t => !traits.includes(t)).map(traitLabel),
+    falseTraits: FALSE_TRAITS.filter(t => !traits.includes(t)).map(traitLabel),
     about,
     ac: s.attributes?.ac?.value, hp: s.attributes?.hp?.max, hpDetails: s.attributes?.hp?.details ?? "", hardness: s.attributes?.hardness?.value ?? 0,
     saves: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, actor.saves?.[k]?.mod]).filter(([, v]) => v != null)),
