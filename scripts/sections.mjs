@@ -1,0 +1,89 @@
+/* The card's sections, built from a creature's plain facts (facts.mjs reads them from the actor).
+ * Pure: no Foundry globals, so the unit tests run it in plain Node.
+ * Every creature gets the same sections in the same order, so the number of blurred sections
+ * says nothing about the creature; an empty section reads "Nothing notable" once it is known. */
+
+export const SECTIONS = [
+  ["identity", "What it is"],
+  ["defences", "Defences"],
+  ["weaknesses", "Weaknesses"],
+  ["resistances", "Resistances and immunities"],
+  ["abilities", "Abilities"],
+  ["reactions", "Reactions"],
+  ["attacks", "Attacks"],
+  ["spells", "Spells"],
+  ["senses", "Senses and movement"],
+  ["skills", "Skills and languages"],
+  ["lore", "Lore"],
+];
+export const SECTION_KEYS = SECTIONS.map(([k]) => k);
+export const sectionName = key => (SECTIONS.find(([k]) => k === key) ?? [key, key])[1];
+
+export const sign = n => (Number(n) >= 0 ? `+${Number(n)}` : `${Number(n)}`);
+export const slugOf = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x";
+const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const list = a => (a ?? []).filter(Boolean).join(", ");
+
+/* "2d6+7 piercing plus 1d6 fire" from [{formula, type}] */
+export function damageText(parts) {
+  return (parts ?? []).map(p => `${String(p.formula).replace(/\s+/g, "")} ${p.type ?? ""}`.trim()).join(" plus ");
+}
+
+export function attackText(a) {
+  const range = a.range ? ` (${a.range})` : "";
+  const traits = a.traits?.length ? ` [${list(a.traits)}]` : "";
+  const dmg = damageText(a.damage);
+  const fx = a.effects?.length ? ` plus ${list(a.effects)}` : "";
+  return `${a.ranged ? "Ranged" : "Melee"} ${a.name} ${sign(a.bonus)}${range}${traits}${dmg ? `, ${dmg}` : ""}${fx}`;
+}
+
+export function savesText(saves) {
+  return ["fortitude", "reflex", "will"].filter(s => saves?.[s] != null).map(s => `${{ fortitude: "Fort", reflex: "Ref", will: "Will" }[s]} ${sign(saves[s])}`).join(", ");
+}
+
+export function spellText(e) {
+  const head = [e.name, e.dc != null ? `DC ${e.dc}` : null, e.attack != null ? `attack ${sign(e.attack)}` : null].filter(Boolean).join(" ");
+  const ranks = (e.ranks ?? []).map(r => `${r.label}: ${list(r.spells)}`).join("; ");
+  return ranks ? `${head}; ${ranks}` : head;
+}
+
+/* facts -> [{ key, name, lines: [{ id, text, html?, data? }] }] */
+export function buildSections(f) {
+  const out = {};
+  const add = (key, id, text, extra = {}) => { (out[key] ??= []).push({ id, text, ...extra }); };
+
+  const kind = [f.size, list(f.types) || "creature"].filter(Boolean).join(" ");
+  add("identity", "name", `${f.name}: ${kind}, ${f.hazard ? "hazard" : "creature"} ${f.level}`);
+  const traitWords = [f.rarity && f.rarity !== "common" ? cap(f.rarity) : null, ...(f.traits ?? [])].filter(Boolean);
+  if (traitWords.length) add("identity", "traits", `Traits: ${list(traitWords)}`, { data: { traits: f.traits ?? [], rarity: f.rarity } });
+  if (f.about) add("identity", "about", f.about);
+
+  const def = [`AC ${f.ac}`, savesText(f.saves), f.allSaves].filter(Boolean).join("; ");
+  add("defences", "ac", def, { data: { ac: f.ac, saves: f.saves, allSaves: f.allSaves } });
+  if (f.hp != null) add("defences", "hp", `HP ${f.hp}${f.hpDetails ? ` (${f.hpDetails})` : ""}${f.hardness ? `; Hardness ${f.hardness}` : ""}`, { data: { hp: f.hp, hpDetails: f.hpDetails, hardness: f.hardness } });
+
+  for (const w of f.weaknesses ?? []) add("weaknesses", `w-${w.type}`, `Weakness: ${w.label}`, { data: w });
+  for (const r of f.resistances ?? []) add("resistances", `r-${r.type}`, `Resistance: ${r.label}`, { data: r });
+  for (const i of f.immunities ?? []) add("resistances", `i-${i.type}`, `Immune to ${i.label}`, { data: i });
+
+  const ability = (key, prefix, a) => add(key, `${prefix}-${slugOf(a.name)}`, `${a.name}${a.actions ? ` (${a.actions})` : ""}${a.traits?.length ? ` [${list(a.traits)}]` : ""}`, { html: a.html ?? "" });
+  for (const a of f.abilities ?? []) ability("abilities", "a", a);
+  for (const a of f.reactions ?? []) ability("reactions", "re", a);
+  for (const a of f.attacks ?? []) add("attacks", `k-${slugOf(a.name)}`, attackText(a), { data: a });
+  for (const e of f.spells ?? []) add("spells", `s-${slugOf(e.name)}`, spellText(e), { data: e });
+
+  if (f.perception != null) add("senses", "perception", `Perception ${sign(f.perception)}${f.senses?.length ? `; ${list(f.senses)}` : ""}`, { data: { perception: f.perception, senses: f.senses } });
+  if (f.speeds?.length) add("senses", "speed", `Speed ${list(f.speeds)}`, { data: { speeds: f.speeds } });
+
+  if (f.skills?.length) add("skills", "skills", `Skills: ${list(f.skills.map(s => `${s.label} ${sign(s.mod)}`))}`, { data: { skills: f.skills } });
+  if (f.languages?.length) add("skills", "languages", `Languages: ${list(f.languages)}`);
+
+  (f.lore ?? []).forEach((text, i) => add("lore", `l-${i}`, text));
+
+  /* unique ids within a section (two abilities with one name) */
+  for (const lines of Object.values(out)) {
+    const seen = new Map();
+    for (const l of lines) { const n = seen.get(l.id) ?? 0; seen.set(l.id, n + 1); if (n) l.id = `${l.id}-${n + 1}`; }
+  }
+  return SECTIONS.map(([key, name]) => ({ key, name, lines: out[key] ?? [] }));
+}

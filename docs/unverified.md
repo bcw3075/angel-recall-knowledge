@@ -1,0 +1,7 @@
+# Unverified items (one running list)
+
+What a release did not prove, until it is checked live or dropped. Change records add to it with
+`guide unverified add "<text>"`; close an item by editing its status in place:
+`verified <date> in <version>: <text>. Seen: <what was seen>` or `dropped <date>: <text>. Why: <reason>`.
+- (u-1) [0.1.0] open: A lie's made-up weakness or resistance value (lieValue: half the level, rounded up, plus 2, at least 2) is Angel's guess near GM Core's low weakness values by level; not checked against the table.
+- (u-2) [0.1.0] open: A feat's or ancestry's own bonus to Recall Knowledge is carried by PF2e's own action; not seen live with such a character.

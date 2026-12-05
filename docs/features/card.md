@@ -1,0 +1,36 @@
+---
+feature: card
+files: [scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs]
+functions: []
+dependsOn: [asking]
+since: 0.1.0
+---
+The card window: the creature's whole stat block, every section the party hasn't learned blurred; the player's view, the GM's view and the asking side.
+
+## Decisions
+- **The blurred stat block** (rk-2, Rhea 2026-12-04, 11:53 PM: "it displays the creature's card, but heavily blurred out and then you can click on a section to unblur it"). Clicking a section is the question. Each hidden section is the same fixed-size smudge, drawn without the real text under it, so the blur can't be counted or read.
+- **Exact numbers** once revealed (rk-4, 11:55 PM: "Exact numbers is fine for this").
+- **One shared card per kind, kept for good** (rk-6, 2026-12-05, 12:00 AM): what anyone learns shows on every player's card, at every later meeting.
+- **The look and flow of the sample canvas** (Rhea, 2026-12-04, 11:59 PM: "I do like this"): parchment card on the left, the asking side on the right.
+- **The sections** (Angel's, from the rules' examples, E1 in the design doc): what it is, defences, weaknesses, resistances and immunities, abilities, reactions, attacks, spells, senses and movement, skills and languages, Lore. Every creature gets all eleven in the same order, so their number says nothing; an empty one reads "Nothing notable" once known.
+- **The GM's view** (rk-8): everything visible, a tick on what the party knows, grey for what it doesn't, each section's party status, a lie and its Clear button, Show to / Hide from the party, the Lore section to type into, and "See it as the players do".
+- **The name** shows to players only once the creature is identified (any success); until then "Unknown creature", "Level ?".
+
+## How it works
+- `openCard({ token | actor, roller, statistic })` keeps one window per kind (`apps`), redrawn when the `cards` setting changes. `_renderHTML` reads the creature's facts once (`readFacts`; again when the GM's Lore changes) and builds the sections (`buildSections`); `sectionView` (rules.mjs) says what a player sees of each.
+- An ability's or reaction's text is PF2e's description, enriched with `secrets: false`, under a `details` line; clicking inside it doesn't ask.
+- A redraw keeps the scroll of both sides and which descriptions were open.
+- The asking side: the character (a player's own characters; a GM's party members and controlled characters; the controlled token first), the skills PF2e's `identificationDCs` names (its skills) with Confident / Uncertain / Unfamiliar against the DC this try would have, the character's Assurance for those skills (its fixed result), every Lore ("GM decides"), then Recall Knowledge. A resting character, or one past incredibly hard, gets the reason instead of the choices.
+- Styles are put into the page by `injectStyle` (a module's .css file is cached by the browser across releases).
+
+## Checks
+- (cd-1) {live} {player} As Test Player, a targeted creature's card shows "Unknown creature", every section blurred the same, no real text in the page's HTML for a hidden section.
+- (cd-2) {live} The GM's view shows every line, ticks what the party knows, each section's party status, and "See it as the players do" shows the player's view.
+- (cd-3) {live} {player} When the party learns something, every open card on every page redraws by itself (GM and player).
+- (cd-4) {live} An ability's description opens and closes without asking a question; a redraw keeps it open.
+- (cd-5) {live} {player} The GM's Lore, saved on the card, is the Lore section's lines; a player learns it like any other section.
+- (cd-6) {unit} The sections and their text are built from a creature's facts (the unit tests' hydra).
+
+## Traps
+
+## Open items

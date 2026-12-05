@@ -1,0 +1,14 @@
+{
+  "id": "angel-recall-knowledge",
+  "title": "Recall Knowledge",
+  "description": "PF2e Recall Knowledge as a blurred stat block: one shared card per kind of creature, every section blurred until the party learns it. Click a section to ask about it and roll through PF2e's own Recall Knowledge action; a success shows the whole section to everyone, a critical success a little more, a failure locks that character out until a 10-minute rest, a critical failure after the creature is known tells a believable lie. The GM sees everything, writes their own Lore on the card, clears lies and unlocks characters. Opens from PF2e HUD's Recall Knowledge button and PF2e's own action too. Ideas and some code from PF2e Recall Knowledge Assistant (MIT).",
+  "version": "0.1.0",
+  "compatibility": { "minimum": "14", "verified": "14.371" },
+  "authors": [ { "name": "Rhea and Claude" } ],
+  "url": "https://github.com/bcw3075/angel-recall-knowledge",
+  "manifest": "https://raw.githubusercontent.com/bcw3075/angel-recall-knowledge/main/module.json",
+  "download": "https://raw.githubusercontent.com/bcw3075/angel-recall-knowledge/main/dist/angel-recall-knowledge.zip",
+  "esmodules": [ "scripts/main.mjs" ],
+  "socket": true,
+  "relationships": { "systems": [ { "id": "pf2e", "type": "system", "compatibility": { "minimum": "8.7" } } ] }
+}
