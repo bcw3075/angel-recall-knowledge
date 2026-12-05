@@ -10,7 +10,8 @@ export const FALSE_TRAITS = ["amphibious", "aquatic", "mindless", "fire", "cold"
 
 const loc = k => (k ? game.i18n.localize(k) : "");
 const traitLabel = t => loc(CONFIG.PF2E.creatureTraits?.[t] ?? CONFIG.PF2E.npcAttackTraits?.[t] ?? CONFIG.PF2E.actionTraits?.[t]) || t;
-const plain = html => { const d = document.createElement("div"); d.innerHTML = String(html ?? ""); return (d.textContent ?? "").replace(/\s+/g, " ").trim(); };
+/* text only, with the GM's secret blocks (`<section class="secret">`) left out */
+const plain = html => { const d = document.createElement("div"); d.innerHTML = String(html ?? ""); for (const x of d.querySelectorAll(".secret")) x.remove(); return (d.textContent ?? "").replace(/\s+/g, " ").trim(); };
 const ordinal = n => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
 
 async function enrich(html, actor) {

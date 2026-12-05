@@ -76,7 +76,8 @@ export async function requestLore({ roller, target, targetUuid, slug, section })
     return { decision: d, requestId };
   }
   cancelLore();
-  const decision = new Promise(resolve => { pending = { requestId, gmId: gm.id, resolve }; });
+  /* no ruling in 5 minutes: the question lapses (the GM's page may have closed its popup) */
+  const decision = new Promise(resolve => { pending = { requestId, gmId: gm.id, resolve, timer: setTimeout(() => { if (pending?.requestId === requestId) { pending = null; resolve("unavailable"); } }, 300000) }; });
   game.socket.emit(SOCKET, { type: "loreRequest", requestId, actorUuid: roller.uuid, targetUuid, slug, section });
   return { decision: await decision, requestId };
 }
@@ -84,12 +85,13 @@ export async function requestLore({ roller, target, targetUuid, slug, section })
 export function cancelLore() {
   if (!pending) return;
   game.socket.emit(SOCKET, { type: "loreCancel", requestId: pending.requestId });
-  const p = pending; pending = null; p.resolve("cancelled");
+  const p = pending; pending = null; clearTimeout(p.timer); p.resolve("cancelled");
 }
 export const loreWaiting = () => !!pending;
 
-export function onUserConnection() {
-  if (pending && game.users.activeGM?.id !== pending.gmId) { const p = pending; pending = null; p.resolve("unavailable"); }
+/* the GM asked left or reloaded (its popup is gone), or another GM took over */
+export function onUserConnection(user, connected) {
+  if (pending && ((user?.id === pending.gmId && !connected) || game.users.activeGM?.id !== pending.gmId)) { const p = pending; pending = null; clearTimeout(p.timer); p.resolve("unavailable"); }
 }
 
 export function registerLore() {
@@ -97,7 +99,7 @@ export function registerLore() {
     if (!pending || msg.userId !== game.user.id || msg.requestId !== pending.requestId) return;
     if (senderId !== game.users.activeGM?.id) return;
     if (!["easy", "very-easy", "declined", "unavailable"].includes(msg.decision)) return;
-    const p = pending; pending = null; p.resolve(msg.decision);
+    const p = pending; pending = null; clearTimeout(p.timer); p.resolve(msg.decision);
   });
   onSocket("loreCancel", (msg, senderId) => {
     const e = open.get(msg.requestId);

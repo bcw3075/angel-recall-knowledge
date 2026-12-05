@@ -1,7 +1,7 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts } from "./facts.mjs";
 
@@ -14,13 +14,29 @@ export function baseActorOf(actor) {
   if (actor.isToken) return actor.token?.baseActor ?? game.actors.get(actor.token?.actorId) ?? actor;
   return actor;
 }
-/* One card per kind of creature: the compendium entry it came from, else its world actor. A GM can
- * point several actors at one card with the flag `angel-recall-knowledge.kind`. */
+/* One card per kind of creature: the compendium entry it came from, else its world actor. A creature
+ * renamed away from its compendium entry (a boss made from a plain creature) gets its own card; elite
+ * and weak share the plain one's ("Elite " and "Weak " are left out of the comparison). The flag
+ * `angel-recall-knowledge.kind` overrides both: "own" for its own card, or any other key to share that
+ * card (the GM tools set it). */
+const plainName = n => String(n ?? "").trim().toLowerCase().replace(/^(elite|weak)\s+/, "");
+export const sourceOf = actor => actor?._stats?.compendiumSource || baseActorOf(actor)?._stats?.compendiumSource || "";
 export function kindOf(actor) {
   const base = baseActorOf(actor);
-  const src = actor?.getFlag?.(ID, "kind") || base?.getFlag?.(ID, "kind") || actor?._stats?.compendiumSource || base?._stats?.compendiumSource || base?.uuid || actor?.uuid || "";
+  const flag = actor?.getFlag?.(ID, "kind") || base?.getFlag?.(ID, "kind") || "";
+  let src = flag && flag !== "own" ? flag : "";
+  if (!flag) {
+    const s = sourceOf(actor);
+    const entry = s ? fromUuidSync(s) : null;   /* a compendium index entry carries its name */
+    if (s && (!entry?.name || plainName(entry.name) === plainName(base?.name ?? actor?.name))) src = s;
+  }
+  src ||= base?.uuid || actor?.uuid || "";
   return String(src).replace(/[^A-Za-z0-9_-]/g, "_");
 }
+/* A creature the GM keeps off the cards (disguised, secret): it acts exactly like a non-creature. */
+export const offCards = actor => !!(actor?.getFlag?.(ID, "none") || baseActorOf(actor)?.getFlag?.(ID, "none"));
+/* Only creatures (hazards are a later slice), and not ones the GM keeps off the cards (for players). */
+export const isCardable = (actor, user = game.user) => actor?.type === "npc" && (user?.isGM || !offCards(actor));
 export const refOf = actor => baseActorOf(actor)?.uuid ?? actor?.uuid ?? "";
 export const charKey = actor => (actor?.isToken ? actor.token?.actorId : actor?.id) ?? "";
 
@@ -77,13 +93,13 @@ export function grantLore(requestId, info) { grants.set(requestId, { ...info, at
 export async function handleAttempt(data, user) {
   const target = await resolveActor(data?.targetUuid);
   const roller = await resolveActor(data?.actorUuid);
-  if (!target || !["npc", "hazard"].includes(target.type)) return { ok: false, text: "That creature can't be found." };
+  if (!target || !isCardable(target, user)) return { ok: false, text: "That creature can't be found." };
   /* a player may ask about a creature they can see (a token not hidden), or one whose card the party already has */
   const tokenDoc = fromUuidSync(data.targetUuid);
   const isToken = tokenDoc?.documentName === "Token";
   if (!user.isGM && (isToken ? tokenDoc.hidden : !cardOf(kindOf(target)))) return { ok: false, text: "That creature can't be found." };
   const img = (isToken ? tokenDoc.texture?.src : null) ?? target.prototypeToken?.texture?.src ?? target.img;
-  if (!roller || !(user.isGM || roller.testUserPermission(user, "OWNER"))) return { ok: false, text: "You don't own that character." };
+  if (!roller || roller.type !== "character" || !(user.isGM || roller.testUserPermission(user, "OWNER"))) return { ok: false, text: "You don't own that character." };
   const sec = data.section;
   if (!SECTION_KEYS.includes(sec)) return { ok: false, text: "Unknown section." };
   const slug = String(data.statistic ?? "");
@@ -110,7 +126,7 @@ export async function handleAttempt(data, user) {
   const key = charKey(roller);
   const r = await mutate(async all => {
     const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
-    card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img;
+    card.name = target.name; card.ref = refOf(target); card.src = sourceOf(target) || card.src || ""; if (isToken && img) card.img = img;
     const st = charState(card, key, now);
     const dc = dcFor(base, st.step);
     const degree = degreeOf(total, dc, nat);
@@ -145,7 +161,8 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
     whisper: ChatMessage.getWhisperRecipients("GM").map(u => u.id),
     content: `<div class="${ID}-chat ${ID}-gm"><p><b>${esc(roller.name)}</b> on <b>${esc(target.name)}</b>, asking about ${esc(sectionName(o.sec))}.</p>`
       + `<p>${esc(stat)}${assurance ? " (Assurance)" : ""} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc} (${esc(STEP_WORDS[Math.min(step, STEPS.length - 1)])}${loreEase ? `, Lore ${loreEase.replace("-", " ")}` : ""}): <b>${esc(DEGREE_WORDS[degree])}</b>.</p>`
-      + `<p>Result: ${esc(what)}.${lieText ? ` The lie: ${esc(lieText)}` : ""}</p><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button></div>`,
+      + `<p>Result: ${esc(what)}.${lieText ? ` The lie: ${esc(lieText)}` : ""}</p><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button>`
+      + (degree === 0 || o.kind === "locked" ? ` <button type="button" class="${ID}-unlock" data-kind="${esc(kind)}" data-key="${esc(charKey(roller))}"><i class="fa-solid fa-unlock"></i> Unlock ${esc(roller.name)}</button>` : "") + `</div>`,
     flags,
   });
 }
@@ -153,6 +170,11 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
 /* ---- GM edits (rk-7 clear a lie, rk-8 the Lore section, rk-11 Unlock) ---- */
 export async function handleEdit({ op, kind, key, sec, text }) {
   return mutate(async all => {
+    /* the party rests 10 minutes: every rest ends and every DC is back to normal, on every card (locks stay) */
+    if (op === "restAll") {
+      for (const c of Object.values(all)) for (const ch of Object.values(c.chars ?? {})) { delete ch.failAt; delete ch.tries; delete ch.lastAt; }
+      return { ok: true };
+    }
     const card = all[kind];
     if (!card) return { write: false, ok: false };
     const ch = key ? card.chars?.[key] : null;
@@ -161,7 +183,9 @@ export async function handleEdit({ op, kind, key, sec, text }) {
     else if (op === "resetTries" && ch) { delete ch.tries; delete ch.lastAt; }
     /* clearing a lie crosses it out for the party ("turned out wrong"); a crossed-out one can then be removed */
     else if (op === "clearLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) { if (card.lies[sec].wrong) delete card.lies[sec]; else { card.lies[sec].wrong = true; card.lies[sec].wrongAt = game.time.worldTime; } }
-    else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; }
+    else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; settleLies(card, game.time.worldTime); }
+    /* a creature the party already knows well: every section at once */
+    else if (op === "showAll") { for (const k of SECTION_KEYS) { card.known[k] = "all"; if (card.lies?.[k]) card.lies[k].wrong = true; } card.identified = true; }
     else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; if (sec === "identity") card.identified = false; }
     else if (op === "setLore") card.lore = String(text ?? "").slice(0, 8000);
     else if (op === "forget") delete all[kind];
@@ -174,7 +198,7 @@ export async function handleEdit({ op, kind, key, sec, text }) {
 export async function ensureCard(target, img) {
   const kind = kindOf(target);
   if (cardOf(kind)) return kind;
-  await mutate(async all => { all[kind] ??= newCard({ name: target.name, img: img ?? target.img, ref: refOf(target) }); });
+  await mutate(async all => { all[kind] ??= { ...newCard({ name: target.name, img: img ?? target.img, ref: refOf(target) }), src: sourceOf(target) }; });
   return kind;
 }
 

@@ -38,9 +38,14 @@ Hooks.once("ready", () => {
   };
 });
 
-Hooks.on("userConnected", () => { onUserConnection(); refreshCards(); });
-Hooks.on("updateWorldTime", () => { if (timeTimer) return; timeTimer = setTimeout(() => { timeTimer = null; refreshCards(); }, 500); });
+Hooks.on("userConnected", (user, connected) => { onUserConnection(user, connected); refreshCards(); });
+Hooks.on("updateWorldTime", () => { if (timeTimer) return; timeTimer = setTimeout(() => { timeTimer = null; refreshCards({ clock: true }); }, 500); });
 Hooks.on("renderChatMessageHTML", (message, html) => {
   const root = html instanceof HTMLElement ? html : html?.[0];
   for (const b of root?.querySelectorAll?.(`.${ID}-open`) ?? []) b.addEventListener("click", ev => { ev.preventDefault(); openKind(b.dataset.kind); });
+  /* the GM whisper's Unlock (a critical-failure lock, rk-11) */
+  for (const b of root?.querySelectorAll?.(`.${ID}-unlock`) ?? []) {
+    if (!game.user.isGM) { b.remove(); continue; }
+    b.addEventListener("click", async ev => { ev.preventDefault(); const r = await request("edit", { op: "unlock", kind: b.dataset.kind, key: b.dataset.key }); if (r?.ok) ui.notifications.info("Unlocked."); });
+  }
 });

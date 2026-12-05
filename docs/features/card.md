@@ -15,14 +15,21 @@ The card window: the creature's whole stat block, every section the party hasn't
 - **The sections** (Angel's, from the rules' examples, E1 in the design doc): what it is, defences, weaknesses, resistances and immunities, abilities, reactions, attacks, spells, senses and movement, skills and languages, Lore. Every creature gets all eleven in the same order, so their number says nothing; an empty one reads "Nothing notable" once known.
 - **The GM's view** (rk-8): everything visible, a tick on what the party knows, grey for what it doesn't, each section's party status, a lie and its Clear button, Show to / Hide from the party, the Lore section to type into, and "See it as the players do".
 - **One card per kind; the numbers are the creature's own:** an elite or weak creature shares the plain one's card, and the card shows the numbers of whichever creature it was opened for (Angel's call after the 0.1.0 review; a lie keeps the numbers it was made with).
+- **A renamed creature gets its own card** (Fable pass, Angel's call): a creature whose name differs from its compendium entry's (a boss made from a plain creature) has its own card; "Elite " and "Weak " in front of a name don't count. The GM tools say which card a creature uses and switch it ("Give it its own card", "Share the … card"), a flag on the world actor (`kind`).
+- **Kept off the cards** (Fable pass): a GM tick on a creature (disguised, secret, a mimic) makes it act exactly like a non-creature for players: no card, PF2e's own roll, the same warning as for loot.
+- **Show everything** (Fable pass): one GM press for a creature the party already knows well (every section and the name).
 - **The name** shows to players only once the creature is identified (any success); until then "Unknown creature", "Level ?".
 
 ## How it works
 - `openCard({ token | actor, roller, statistic })` keeps one window per kind (`apps`), redrawn when the `cards` setting changes. `_renderHTML` reads the creature's facts once (`readFacts`; again when the GM's Lore changes) and builds the sections (`buildSections`); `sectionView` (rules.mjs) says what a player sees of each.
 - An ability's or reaction's text is PF2e's description, enriched with `secrets: false`, under a `details` line; clicking inside it doesn't ask.
-- A redraw keeps the scroll of both sides, which descriptions were open, and the GM's unsaved Lore with its caret (the clock redraws open cards).
+- A redraw keeps the scroll of both sides, which descriptions were open, and the GM's unsaved Lore with its caret. The clock redraws an open card only when what it shows about rests and steps changes (`clockSig`; a redraw closes an open dropdown).
+- A card keeps the creature's compendium entry (`src`) beside its world actor (`ref`): "What we know" and the chat button open the compendium entry when the world actor has been deleted.
+- A section whose every line was learned one at a time (critical successes' extra lines) reads as known.
+- A crossed-out lie that only left things out shows "Nothing notable" (or "Nothing more notable") struck through, "turned out wrong".
+- The public notes (`publicNotes`) leave out the GM's secret blocks.
 - The GM's Lore lines are keyed by their own text (`textKey`), so adding or removing a line never moves what the party knows (0.1.0 review).
-- The asking side: the character (a player's own characters; a GM's party members and controlled characters; the controlled token first), the skills PF2e's `identificationDCs` names (its skills) with Confident / Uncertain / Unfamiliar against the DC this try would have, the character's Assurance for those skills (its fixed result), every Lore ("GM decides"), then Recall Knowledge. A resting character, or one past incredibly hard, gets the reason instead of the choices.
+- The asking side: the character (the party's characters, a player only their own; the controlled token first), the skills PF2e's `identificationDCs` names (its skills) with Confident / Uncertain / Unfamiliar against the DC this try would have, the character's Assurance for those skills (its fixed result), every Lore ("GM decides"), then Recall Knowledge. A resting character, or one past incredibly hard, gets the reason instead of the choices.
 - Styles are put into the page by `injectStyle` (a module's .css file is cached by the browser across releases).
 
 ## Checks
@@ -32,6 +39,8 @@ The card window: the creature's whole stat block, every section the party hasn't
 - (cd-4) {live} An ability's description opens and closes without asking a question; a redraw keeps it open.
 - (cd-5) {live} {player} The GM's Lore, saved on the card, is the Lore section's lines; a player learns it like any other section.
 - (cd-6) {unit} The sections and their text are built from a creature's facts (the unit tests' hydra).
+- (cd-7) {live} {player} The GM tools: Show everything; Give it its own card and Share the card (the window reopens on the other card); Keep it off the cards (Test Player then gets the plain warning and no card).
+- (cd-8) {live} An elite creature shares the plain one's card; a renamed copy gets its own.
 
 ## Traps
 

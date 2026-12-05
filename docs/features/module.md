@@ -15,8 +15,8 @@ The module itself: its settings, its hooks, the API other modules and tests use.
 ## How it works
 - `init`: the world settings `cards` (hidden, the shared cards; its `onChange` redraws every open card and the list) and `takeOver` (shown, on by default); the token controls' brain button.
 - `ready`: the styles, the socket, the Lore ruling's socket handlers, PF2e HUD's button, PF2e's action; `game.modules.get("angel-recall-knowledge").api`: `open(tokenOrActor, { roller, statistic })`, `openFromTargets`, `openKind(kind)`, `list()`, `openCards()`, `cards()`, `card(kind)`, `kindOf(actor)`, `sections(actor)`, `edit({ op, kind, key, sec, text })`, `attempt({ targetUuid, actorUuid, section, statistic, total, nat, assurance })` (GM only: a try as if a player made it, for tests) and `resolveActor(uuid)`.
-- `updateWorldTime` redraws open cards (at most twice a second), so a rest ends on screen when the clock passes it; `userConnected` too.
-- `renderChatMessageHTML`: the "Open the card" button on the module's chat cards.
+- `updateWorldTime` redraws open cards whose rests or steps changed (checked at most twice a second), so a rest ends on screen when the clock passes it; `userConnected` redraws them and lets a waiting Lore question lapse.
+- `renderChatMessageHTML`: the "Open the card" button on the module's chat cards, and the GM whisper's "Unlock" (removed on a player's page).
 
 ## Checks
 - (md-1) {live} The module loads in PF2 Test with no console error on the Bridge's page, Angel's and Test Player's; `api` is there; the setting shows in Configure Settings.

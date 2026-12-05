@@ -5,7 +5,7 @@ import { ID } from "./ids.mjs";
 import { readFacts } from "./facts.mjs";
 import { buildSections, SECTIONS, sectionName } from "./sections.mjs";
 import { newCard, charState, sectionView, activeLie, lineKnown, sectionAll, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
-import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor } from "./store.mjs";
+import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
 import { requestLore, cancelLore } from "./lore.mjs";
 
@@ -14,16 +14,24 @@ const LIKE = { confident: "Confident", uncertain: "Uncertain", unfamiliar: "Unfa
 const apps = new Map();   /* kind -> open window */
 
 export function openCards() { return [...apps.values()]; }
-export function refreshCards() { for (const a of apps.values()) if (a.rendered) a.render(); }
+/* `clock`: a redraw for the world clock only happens when what the window shows about rests and
+ * follow-up DCs changes (a redraw closes an open dropdown) */
+export function refreshCards({ clock = false } = {}) {
+  for (const a of apps.values()) {
+    if (!a.rendered) continue;
+    if (clock) { const sig = a.clockSig(); if (sig === a.lastClockSig) continue; }
+    a.render();
+  }
+}
 
 /* Open the card for a token or actor (a GM, or a player with a target). */
 export async function openCard({ token = null, actor = null, roller = null, statistic = null } = {}) {
   actor = token?.actor ?? actor;
-  if (!actor || !["npc", "hazard"].includes(actor.type)) { ui.notifications.warn("Target one creature to recall knowledge about it."); return null; }
+  if (!isCardable(actor)) { ui.notifications.warn("Target one creature to recall knowledge about it."); return null; }
   const kind = kindOf(actor);
   let app = apps.get(kind);
   if (!app) { app = new CardApp({ kind, actor, token }); apps.set(kind, app); }
-  else { app.actor = actor; app.token = token ?? app.token; app.facts = null; }
+  else { app.actor = actor; app.token = token; app.facts = null; }
   if (roller) app.charId = roller.id;
   if (statistic) app.choice = `skill:${statistic}`;
   await app.render({ force: true });
@@ -33,15 +41,21 @@ export async function openCard({ token = null, actor = null, roller = null, stat
 
 export async function openKind(kind) {
   const card = cardOf(kind);
-  const actor = card?.ref ? await resolveActor(card.ref) : null;
+  /* the world actor it was last seen as, else its compendium entry (the world actor may be deleted) */
+  const actor = (card?.ref ? await resolveActor(card.ref) : null) ?? (card?.src ? await resolveActor(card.src) : null);
   if (!actor) { ui.notifications.warn("That creature's sheet isn't in this world any more."); return null; }
   return openCard({ actor });
 }
 
+/* Who can ask: the party's characters (a GM: all of them; a player: their own); without a party, a
+ * player's own characters. Companions and familiars outside the party aren't offered. */
 function characters() {
-  const party = game.actors.party?.members ?? [];
-  let list = game.user.isGM ? [...party] : game.actors.filter(a => a.type === "character" && a.isOwner);
-  for (const t of canvas?.tokens?.controlled ?? []) if (t.actor?.type === "character" && t.actor.isOwner && !list.some(a => a.id === t.actor.id)) list.push(t.actor.isToken ? game.actors.get(t.actor.token.actorId) ?? t.actor : t.actor);
+  const party = (game.actors.party?.members ?? []).filter(a => a?.type === "character");
+  let list = game.user.isGM ? [...party] : party.length ? party.filter(a => a.isOwner) : game.actors.filter(a => a.type === "character" && a.isOwner);
+  for (const t of canvas?.tokens?.controlled ?? []) {
+    const a = t.actor?.isToken ? game.actors.get(t.actor.token.actorId) ?? t.actor : t.actor;
+    if (a?.type === "character" && a.isOwner && (!party.length || party.some(p => p.id === a.id)) && !list.some(x => x.id === a.id)) list.push(a);
+  }
   if (!game.user.isGM) list = list.filter(Boolean);
   return list.filter(Boolean);
 }
@@ -72,6 +86,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       this.sections = buildSections(this.facts);
       this.loreSeen = card.lore ?? "";
     }
+    this.lastClockSig = this.clockSig();
     return `<div class="rk-wrap">${this.cardHTML(card)}<aside class="rk-side">${this.sideHTML(card)}</aside></div>`;
   }
 
@@ -129,8 +144,9 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
   }
 
   wrongHTML(s, lines) {
-    const texts = lines.map(l => l.text).filter(Boolean);   /* the made-up lines; the true ones it kept show as they are */
-    if (!texts.length) return "";
+    let texts = lines.map(l => l.text).filter(Boolean);   /* the made-up lines; the true ones it kept show as they are */
+    /* a lie that only left things out said there was nothing (more) to know */
+    if (!texts.length) texts = [lines.length ? "Nothing more notable" : "Nothing notable"];
     return texts.map(t => `<div class="rk-wrong"><s>${esc(t)}</s> turned out wrong</div>`).join("");
   }
 
@@ -167,6 +183,8 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     if (!list.some(a => a.id === this.charId)) this.charId = defaultChar(list);
     const roller = game.actors.get(this.charId);
     let h = `<p>Asking about: <b>${esc(sectionName(this.picked))}</b></p>`;
+    const pickedSec = this.sections.find(s => s.key === this.picked);
+    if (pickedSec && sectionView(card, pickedSec).state === "all") h += `<p class="rk-muted">The party already has this section. Asking again only helps if you doubt it.</p>`;
     if (!list.length) return h + `<p>You have no character to ask with.</p>`;
     h += `<select data-char aria-label="Character">${list.map(a => `<option value="${a.id}" ${a.id === this.charId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`;
     if (!roller) return h;
@@ -207,6 +225,15 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
         + (st.step ? `<button type="button" class="rk-small" data-gm="resetTries" data-key="${esc(key)}">Back to the normal DC</button>` : "")
         + `</div></div>`;
     }
+    h += `<div class="rk-gmbar"><button type="button" class="rk-small" data-gm="showAll">Show everything (a creature they know)</button><button type="button" class="rk-small" data-gm="restAll">The party rests 10 minutes (every card)</button></div>`;
+    /* which card this creature uses, and keeping it off the cards */
+    const own = this.actorFlag("kind") === "own";
+    const src = sourceOf(this.actor);
+    const srcName = src ? fromUuidSync(src)?.name : null;
+    const shared = src && kindOf(this.actor) === String(src).replace(/[^A-Za-z0-9_-]/g, "_");
+    h += `<p class="rk-muted">${shared ? `This card is shared by every ${esc(srcName ?? "creature from the same compendium entry")}.` : src ? `${esc(this.actor.name)} has its own card${own ? "" : " (renamed from its compendium entry)"}.` : "This creature has its own card."}</p><div class="rk-gmbar">`
+      + (shared ? `<button type="button" class="rk-small" data-kind-set="own">Give it its own card</button>` : src ? `<button type="button" class="rk-small" data-kind-set="share">Share the ${esc(srcName ?? "compendium")} card</button>` : "")
+      + `</div><label class="rk-check"><input type="checkbox" data-off ${offCards(this.actor) ? "checked" : ""}> Keep it off the cards (disguised or secret: players get no card for it)</label>`;
     h += `<div class="rk-gmbar"><button type="button" class="rk-small" data-gm="forget">Forget this card</button></div></div>`;
     return h;
   }
@@ -228,10 +255,19 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     root.querySelector("[data-as-player]")?.addEventListener("change", ev => { this.asPlayer = ev.target.checked; this.render(); });
     for (const b of root.querySelectorAll("[data-gm]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.gmEdit(b.dataset.gm, b.dataset); });
     root.querySelector("textarea[data-lore]")?.addEventListener("input", () => { this.loreDirty = true; });
+    for (const b of root.querySelectorAll("[data-kind-set]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.setKind(b.dataset.kindSet); });
+    root.querySelector("input[data-off]")?.addEventListener("change", ev => { this.setOff(ev.target.checked); });
     root.querySelector("[data-lore-save]")?.addEventListener("click", ev => { ev.stopPropagation(); this.saveLore(root.querySelector("textarea[data-lore]")?.value ?? ""); });
   }
 
-  targetUuid() { return this.token?.uuid ?? this.actor.uuid; }
+  /* the token it was opened for while that token still exists, else the actor */
+  targetUuid() { return (this.token && fromUuidSync(this.token.uuid) ? this.token.uuid : null) ?? this.actor.uuid; }
+  actorFlag(f) { return baseActorOf(this.actor)?.getFlag?.(ID, f); }
+  clockSig() {
+    const card = cardOf(this.kind);
+    const now = game.time.worldTime;
+    return JSON.stringify(Object.keys(card?.chars ?? {}).map(k => { const s = charState(card, k, now); return [k, s.resting ? minutes(s.restLeft) : 0, s.step]; }));
+  }
   img() { return this.token?.texture?.src ?? this.actor.prototypeToken?.texture?.src ?? this.actor.img; }
 
   async gmEdit(op, data) {
@@ -241,6 +277,24 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     }
     if (!cardOf(this.kind)) await request("ensure", { targetUuid: this.targetUuid(), img: this.img() });
     await request("edit", { op, kind: this.kind, key: data.key, sec: data.sec });
+  }
+
+  /* own card / share the compendium entry's: a flag on the world actor; the window reopens on the new card */
+  async setKind(how) {
+    const base = baseActorOf(this.actor);
+    if (!base?.setFlag) return;
+    if (how === "own") await base.setFlag(ID, "kind", "own");
+    else await base.setFlag(ID, "kind", sourceOf(this.actor));
+    const { token, actor } = this;
+    await this.close();
+    await openCard({ token, actor });
+  }
+
+  async setOff(on) {
+    const base = baseActorOf(this.actor);
+    if (!base?.setFlag) return;
+    if (on) await base.setFlag(ID, "none", true); else await base.unsetFlag(ID, "none");
+    this.render();
   }
 
   async saveLore(text) {

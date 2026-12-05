@@ -5,8 +5,9 @@ import { ID } from "./ids.mjs";
 import { openCard } from "./card.mjs";
 import { openList } from "./list.mjs";
 import { MARK } from "./roll.mjs";
+import { isCardable } from "./store.mjs";
 
-const creatureTargets = () => [...game.user.targets].filter(t => ["npc", "hazard"].includes(t.actor?.type));
+const creatureTargets = () => [...game.user.targets].filter(t => isCardable(t.actor));
 
 export function openFromTargets({ roller = null, statistic = null, quiet = false } = {}) {
   const t = creatureTargets();
@@ -29,7 +30,7 @@ export function controlHook() {
 export function hudHook() {
   document.addEventListener("click", ev => {
     const b = ev.target?.closest?.('[data-action="roll-statistic-action"][data-key="recall-knowledge"]');
-    if (!b || !game.settings.get(ID, "takeOver") || creatureTargets().length !== 1) return;
+    if (!b || ev.altKey || !game.settings.get(ID, "takeOver") || creatureTargets().length !== 1) return;   /* Alt-click: PF2e HUD's own roll */
     ev.preventDefault(); ev.stopImmediatePropagation();
     const uuid = b.closest("[data-actor-uuid]")?.dataset.actorUuid;
     const hudActor = uuid ? fromUuidSync(uuid) : null;
@@ -44,7 +45,8 @@ export function wrapAction() {
   if (!action || action[`${ID}Wrapped`]) return false;
   const original = action.use;
   action.use = async function (options = {}) {
-    if (options?.[MARK] || !game.settings.get(ID, "takeOver") || creatureTargets().length !== 1) return original.call(this, options);
+    /* Alt held: PF2e's own roll (a Recall Knowledge about something other than the targeted creature) */
+    if (options?.[MARK] || options?.event?.altKey || !game.settings.get(ID, "takeOver") || creatureTargets().length !== 1) return original.call(this, options);
     const actors = Array.isArray(options.actors) ? options.actors : options.actors ? [options.actors] : [];
     const roller = actors.find(a => a?.type === "character") ?? null;
     openFromTargets({ roller, statistic: typeof options.statistic === "string" ? options.statistic : null });

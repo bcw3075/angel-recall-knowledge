@@ -102,7 +102,9 @@ export function sectionView(card, section) {
   const lie = card.lies?.[key];
   if (lie && !lie.wrong) return { state: "all", lines: null, lieLines: lie.lines, wrong: null };
   const lines = section.lines.filter(l => lineKnown(card, key, l.id));
-  return { state: lines.length ? "partial" : "hidden", lines, wrong: lie?.wrong ? lie.lines : null };
+  /* every line learned one at a time (critical successes' extra lines) reads as known */
+  const state = lines.length && lines.length === section.lines.length ? "all" : lines.length ? "partial" : "hidden";
+  return { state, lines, wrong: lie?.wrong ? lie.lines : null };
 }
 
 /* ---- the lie (rk-7, rk-11): believable, never contradicting a line the party already knows ---- */
@@ -124,14 +126,14 @@ export function lieLines(card, section, facts, rng = Math.random) {
   if (key === "weaknesses") {
     const inv = (facts.resistances ?? []).filter(r => r.invertible && !toldOf(r.type));
     const r = pick(inv, rng);
-    if (r) fake.push({ text: `Weakness: ${r.typeLabel ?? r.type} ${r.value ?? lieValue(facts.level)}` });
-    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x)), rng); if (t) fake.push({ text: `Weakness: ${t} ${lieValue(facts.level)}` }); }
+    if (r) fake.push({ text: `Weakness: ${r.typeLabel ?? r.type} ${r.value ?? lieValue(facts.level)}`, type: r.type });
+    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x)), rng); if (t) fake.push({ text: `Weakness: ${t} ${lieValue(facts.level)}`, type: t }); }
   } else if (key === "resistances") {
     const inv = (facts.weaknesses ?? []).filter(w => w.invertible && !toldOf(w.type));
     const w = pick(inv, rng);
-    if (w) fake.push({ text: `Resistance: ${w.typeLabel ?? w.type} ${w.value}` });
+    if (w) fake.push({ text: `Resistance: ${w.typeLabel ?? w.type} ${w.value}`, type: w.type });
     else if (!unknown.length) { /* nothing hidden: the lie is only what is known */ }
-    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x)), rng); if (t) fake.push({ text: `Resistance: ${t} ${lieValue(facts.level)}` }); }
+    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x)), rng); if (t) fake.push({ text: `Resistance: ${t} ${lieValue(facts.level)}`, type: t }); }
   } else {
     for (const l of unknown) {
       const d = l.data ?? {};
@@ -162,6 +164,19 @@ export function lieLines(card, section, facts, rng = Math.random) {
   return [...known, ...fake];
 }
 
+/* A lie about weaknesses or resistances that the truth now contradicts (the party has since learned
+ * something true about that damage type in the other section) is crossed out: "turned out wrong".
+ * Changes `c` in place; returns the sections it crossed out. */
+export function settleLies(c, now) {
+  const told = type => lineKnown(c, "weaknesses", `w-${type}`) || lineKnown(c, "resistances", `r-${type}`) || lineKnown(c, "resistances", `i-${type}`);
+  const out = [];
+  for (const k of ["weaknesses", "resistances"]) {
+    const lie = activeLie(c, k);
+    if (lie && lie.lines.some(l => l.type && told(l.type))) { lie.wrong = true; lie.wrongAt = now; out.push(k); }
+  }
+  return out;
+}
+
 /* Apply one finished try. Returns the new card (a copy) and what happened.
  * outcome.kind: "truth" (a success), "lie" (a critical failure after identification: shown exactly
  * like a success), "nothing" (a failure, or a critical failure before identification), "locked"
@@ -186,6 +201,7 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
     if (c.lies[sec] && !c.lies[sec].wrong) { c.lies[sec].wrong = true; c.lies[sec].wrongAt = now; }
     let bonus = null;
     if (degree === D.CS) { bonus = bonusLine(c, sections, sec); if (bonus) knowLine(c, bonus.sec, bonus.id); }
+    settleLies(c, now);
     counted();
     return { card: c, outcome: { kind: "truth", sec, bonus, identifiedNow, degree } };
   }

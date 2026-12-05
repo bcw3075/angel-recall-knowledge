@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
-import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
+import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
 
 let n = 0; const t = (name, f) => { try { f(); n++; } catch (e) { console.error(`FAIL: ${name}`); throw e; } };
 const dir = new URL("../../scripts/", import.meta.url);
@@ -107,12 +107,12 @@ t("critical failure after identification: a lie shown like a success", () => {
   assert.equal(outcome.kind, "lie");
   assert.equal(outcomeWords(outcome, "Ash", "Hydra", "Weaknesses"), outcomeWords({ kind: "truth" }, "Ash", "Hydra", "Weaknesses"));
   const v = sectionView(card, sec("weaknesses"));
-  assert.equal(v.state, "all"); assert.deepEqual(v.lieLines, [{ text: "Weakness: fire 5" }], "inverts the resistance");
+  assert.equal(v.state, "all"); assert.deepEqual(v.lieLines, [{ text: "Weakness: fire 5", type: "fire" }], "inverts the resistance");
   assert.equal(charState(card, "ash", 1001).crit, true); assert.equal(charState(card, "ash", 1001).resting, false, "a lie doesn't rest");
   /* a later success shows the truth and crosses the lie out (rk-7) */
   const fixed = A(card, { key: "bo", name: "Bo", sec: "weaknesses", degree: D.S, now: 2000 });
   const v2 = sectionView(fixed.card, sec("weaknesses"));
-  assert.equal(v2.state, "all"); assert.equal(v2.lieLines, undefined); assert.deepEqual(v2.wrong, [{ text: "Weakness: fire 5" }]);
+  assert.equal(v2.state, "all"); assert.equal(v2.lieLines, undefined); assert.deepEqual(v2.wrong, [{ text: "Weakness: fire 5", type: "fire" }]);
 });
 t("a lie never contradicts what the party knows", () => {
   let card = A(newCard({}), { key: "bo", name: "Bo", sec: "resistances", degree: D.S }).card;    /* fire resistance known */
@@ -166,7 +166,21 @@ t("a crossed-out lie still shows, struck, on a section not yet known (review 0.1
   card = A(card, { sec: "weaknesses", degree: D.CF }).card;
   card.lies.weaknesses.wrong = true;
   const v = sectionView(card, sec("weaknesses"));
-  assert.equal(v.state, "hidden"); assert.deepEqual(v.wrong, [{ text: "Weakness: fire 5" }]);
+  assert.equal(v.state, "hidden"); assert.deepEqual(v.wrong, [{ text: "Weakness: fire 5", type: "fire" }]);
+});
+t("the truth in one section crosses out a lie it contradicts in the other (Fable pass 0.1.0)", () => {
+  let card = A(newCard({}), { key: "bo", name: "Bo", sec: "identity", degree: D.S }).card;
+  card = A(card, { key: "bo", name: "Bo", sec: "weaknesses", degree: D.CF }).card;   /* the lie: Weakness fire 5, from the real resistance */
+  assert.equal(card.lies.weaknesses.wrong, false);
+  card = A(card, { sec: "resistances", degree: D.S }).card;           /* Ash learns the truth: Resistance fire 5 */
+  assert.equal(card.lies.weaknesses.wrong, true);
+  assert.deepEqual(settleLies(card, 20), []);
+});
+t("a section whose every line was learned one at a time reads as known (Fable pass 0.1.0)", () => {
+  const card = newCard({}); card.known.senses = sec("senses").lines.map(l => l.id);
+  assert.equal(sectionView(card, sec("senses")).state, "all");
+  card.known.senses = card.known.senses.slice(1);
+  assert.equal(sectionView(card, sec("senses")).state, "partial");
 });
 t("unknown section names throw", () => { assert.throws(() => A(newCard({}), { sec: "nope", degree: D.S })); });
 
