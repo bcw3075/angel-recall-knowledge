@@ -37,8 +37,7 @@ export function hudHook() {
   document.addEventListener("click", ev => {
     const b = ev.target?.closest?.('[data-action="roll-statistic-action"][data-key="recall-knowledge"]');
     if (!b || ev.altKey || !game.settings.get(ID, "takeOver")) return;   /* Alt-click: PF2e HUD's own roll */
-    const uuid = b.closest("[data-actor-uuid]")?.dataset.actorUuid;
-    const hudActor = (uuid ? fromUuidSync(uuid) : null) ?? canvas.tokens?.controlled?.[0]?.actor ?? null;
+    const hudActor = hudActorOf(b);
     /* with no creature targeted, PF2e HUD keeps its own roll on an NPC's panel (a GM rolling for a monster)
      * and when only something without a card is targeted (a hazard) */
     if (!creatureTargets().length && (game.user.targets.size || (hudActor && hudActor.type !== "character"))) return;
@@ -46,6 +45,24 @@ export function hudHook() {
     const roller = hudActor?.type === "character" ? hudActor : null;
     openFromTargets({ roller, statistic: b.dataset.statistic ?? null, hint: true });
   }, true);
+}
+
+/* Whose panel the button is on: an actor uuid on the panel if there is one; PF2e HUD's persistent panel in its
+ * "manual" mode shows the actor it saved (client setting `persistent.savedActor`, PF2e HUD 2.57.1); otherwise
+ * the controlled token's actor (the persistent panel in its other modes follows the selection). */
+function hudActorOf(b) {
+  const uuid = b.closest("[data-actor-uuid]")?.dataset.actorUuid;
+  if (uuid) return fromUuidSync(uuid) ?? null;
+  if (b.closest('[data-hud="persistent"]')) {
+    try {
+      if (game.settings.get("pf2e-hud", "persistent.selection") === "manual") {
+        const saved = game.settings.get("pf2e-hud", "persistent.savedActor");
+        const a = saved ? fromUuidSync(saved) : null;
+        if (a) return a;
+      }
+    } catch (e) { /* PF2e HUD without these settings: fall back to the selection */ }
+  }
+  return canvas.tokens?.controlled?.[0]?.actor ?? null;
 }
 
 /* PF2e's own action (the sheet, macros, inline links): our own roll carries MARK and goes through. */
