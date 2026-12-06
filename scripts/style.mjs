@@ -16,6 +16,7 @@ const CSS = `
 .${ID}-card .rk-sec.rk-picked { background: #efdcc0; border-color: #7a1f1f; }
 .${ID}-card .rk-sec-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .${ID}-card .rk-sec-name { font-weight: 700; font-size: 14px; color: #5b1414; }
+.${ID}-card .rk-sec-what { display: block; font-weight: 400; font-size: 12px; color: #6b5a48; }
 .${ID}-card .rk-sec-status { font-size: 11px; color: #6b5a48; }
 .${ID}-card .rk-line { font-size: 13px; line-height: 1.4; }
 .${ID}-card .rk-line.rk-hidden { color: #8a7a68; font-style: italic; }

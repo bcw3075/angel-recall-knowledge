@@ -3,7 +3,7 @@
  * GM, holds the GM's tools (rk-7, rk-8, rk-11). Players and GMs share the same window class. */
 import { ID } from "./ids.mjs";
 import { readFacts } from "./facts.mjs";
-import { buildSections, SECTIONS, sectionName } from "./sections.mjs";
+import { buildSections, SECTIONS, sectionName, sectionHint } from "./sections.mjs";
 import { newCard, charState, sectionView, activeLie, lineKnown, sectionAll, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
 import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
@@ -140,7 +140,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       body = v.lines.map(l => this.lineHTML(l)).join("") + `<div class="rk-smudge" aria-hidden="true"><div style="width:92%"></div><div style="width:74%"></div></div>`;
       if (v.wrong) body += this.wrongHTML(s, v.wrong);
     }
-    return `<section class="rk-sec${picked}" data-sec="${s.key}" tabindex="0" role="button" aria-label="Ask about ${esc(s.name)}"><div class="rk-sec-head"><span class="rk-sec-name">${esc(s.name)}</span><span class="rk-sec-status">${status}</span></div>${body}</section>`;
+    return `<section class="rk-sec${picked}" data-sec="${s.key}" tabindex="0" role="button" aria-label="Ask about ${esc(s.name)}${sectionHint(s.key) ? `: ${esc(sectionHint(s.key))}` : ""}"><div class="rk-sec-head"><span class="rk-sec-name">${esc(s.name)}${sectionHint(s.key) ? ` <span class="rk-sec-what">${esc(sectionHint(s.key))}</span>` : ""}</span><span class="rk-sec-status">${status}</span></div>${body}</section>`;
   }
 
   wrongHTML(s, lines) {
@@ -165,7 +165,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     }
     if (s.key === "lore") body += `<textarea data-lore placeholder="Your own lore for this kind of creature: one fact a line. Players learn it like any other section.">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" class="rk-small" data-lore-save>Save the Lore</button></div>`;
     const bar = `<div class="rk-gmbar">${all ? `<button type="button" class="rk-small" data-gm="hide" data-sec="${s.key}">Hide from the party</button>` : `<button type="button" class="rk-small" data-gm="show" data-sec="${s.key}">Show to the party</button>`}</div>`;
-    return `<section class="rk-sec${picked}" data-sec="${s.key}" tabindex="0" role="button" aria-label="Ask about ${esc(s.name)}"><div class="rk-sec-head"><span class="rk-sec-name">${esc(s.name)}</span><span class="rk-sec-status">${status}</span></div>${body}${bar}</section>`;
+    return `<section class="rk-sec${picked}" data-sec="${s.key}" tabindex="0" role="button" aria-label="Ask about ${esc(s.name)}${sectionHint(s.key) ? `: ${esc(sectionHint(s.key))}` : ""}"><div class="rk-sec-head"><span class="rk-sec-name">${esc(s.name)}${sectionHint(s.key) ? ` <span class="rk-sec-what">${esc(sectionHint(s.key))}</span>` : ""}</span><span class="rk-sec-status">${status}</span></div>${body}${bar}</section>`;
   }
 
   /* ---- the asking side ---- */
@@ -183,7 +183,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const list = characters();
     if (!list.some(a => a.id === this.charId)) this.charId = defaultChar(list);
     const roller = game.actors.get(this.charId);
-    let h = `<p>Asking about: <b>${esc(sectionName(this.picked))}</b></p>`;
+    let h = `<p>Asking about: <b>${esc(sectionName(this.picked))}</b>${sectionHint(this.picked) ? ` (${esc(sectionHint(this.picked))})` : ""}</p>`;
     const pickedSec = this.sections.find(s => s.key === this.picked);
     if (pickedSec && sectionView(card, pickedSec).state === "all") h += `<p class="rk-muted">The party already has this section. Asking again only helps if you doubt it.</p>`;
     if (!list.length) return h + `<p>You have no character to ask with.</p>`;

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { buildSections, SECTION_KEYS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
+import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
 import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
 
 let n = 0; const t = (name, f) => { try { f(); n++; } catch (e) { console.error(`FAIL: ${name}`); throw e; } };
@@ -195,6 +195,7 @@ t("what it is reads as a clause, the same for a lie (live test 0.1.0)", () => {
   assert.equal(outcomeWords({ kind: "truth", sec: "identity" }, "Ash", "Hydra", "What it is"), "Ash recalls what Hydra is.");
   assert.equal(outcomeWords({ kind: "lie", sec: "identity" }, "Ash", "Hydra", "What it is"), "Ash recalls what Hydra is.");
 });
+t("every section has a hint of what it holds (0.1.2)", () => { for (const k of SECTION_KEYS) assert.ok(SECTION_HINTS[k], k); assert.equal(Object.keys(SECTION_HINTS).length, SECTION_KEYS.length); assert.match(SECTION_HINTS.defences, /saves/); });
 t("unknown section names throw", () => { assert.throws(() => A(newCard({}), { sec: "nope", degree: D.S })); });
 
 console.log(`${n} unit test groups passed`);

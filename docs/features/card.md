@@ -9,6 +9,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 
 ## Decisions
 - **The blurred stat block** (rk-2, Rhea 2026-12-04, 11:53 PM: "it displays the creature's card, but heavily blurred out and then you can click on a section to unblur it"). Clicking a section is the question. Each hidden section is the same fixed-size smudge, drawn without the real text under it, so the blur can't be counted or read.
+- **Each section says what it holds** (0.1.2, Rhea 2026-12-05, 9:35 PM, choosing this over a player's idea to roll first and then choose: "Pick first, clearer section names"; the player at the table couldn't find saves under Defences): a short grey line beside each section's name (`SECTION_HINTS` in sections.mjs: "AC, saves, HP" and so on), also in the asking panel's "Asking about" line and the section's aria-label. The same words for every creature, so they give nothing away.
 - **Exact numbers** once revealed (rk-4, 11:55 PM: "Exact numbers is fine for this").
 - **One shared card per kind, kept for good** (rk-6, 2026-12-05, 12:00 AM): what anyone learns shows on every player's card, at every later meeting.
 - **The look and flow of the sample canvas** (Rhea, 2026-12-04, 11:59 PM: "I do like this"): parchment card on the left, the asking side on the right.

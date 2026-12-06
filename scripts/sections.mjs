@@ -19,6 +19,24 @@ export const SECTIONS = [
 export const SECTION_KEYS = SECTIONS.map(([k]) => k);
 export const sectionName = key => (SECTIONS.find(([k]) => k === key) ?? [key, key])[1];
 
+/* What each section holds, shown under its name so a player can find the question they want (0.1.2,
+ * Rhea's choice 2026-12-05 after a player at the table couldn't find saves under Defences). The same
+ * words for every creature, so they say nothing about this one. */
+export const SECTION_HINTS = {
+  identity: "name, kind, level, traits",
+  defences: "AC, saves, HP",
+  weaknesses: "damage that hurts it more",
+  resistances: "damage it shrugs off, immunities",
+  abilities: "special abilities and auras",
+  reactions: "what it does when triggered",
+  attacks: "Strikes: bonus and damage",
+  spells: "spells it can cast",
+  senses: "Perception, senses, speeds",
+  skills: "skill bonuses, languages",
+  lore: "the GM's own notes",
+};
+export const sectionHint = key => SECTION_HINTS[key] ?? "";
+
 export function textKey(s) {
   let h = 5381;
   for (const ch of String(s)) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0;
