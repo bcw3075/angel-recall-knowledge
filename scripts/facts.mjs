@@ -86,7 +86,8 @@ export function tempPart(stat, actor) {
   const slugs = new Set(effects.flatMap(i => i.slug ? [i.slug, i.slug.replace(/^(spell-|equipment-|other-)?effect-/, "")] : []));
   const names = new Set(effects.flatMap(i => i.name ? [i.name, short(i.name)] : []));
   const fromEffect = m => { const it = m.source ? actor?.items?.get?.(String(m.source).split(".").pop()) : null; return it ? ["effect", "condition"].includes(it.type) : slugs.has(m.slug) || names.has(m.label); };
-  const temp = m => m.slug in (CONFIG.PF2E.conditionTypes ?? {}) || fromEffect(m);
+  /* a raised shield's bonus comes from PF2e's own shield state, with no source (read live 2026-12-18) */
+  const temp = m => m.slug in (CONFIG.PF2E.conditionTypes ?? {}) || m.slug === "raised-shield" || fromEffect(m);
   return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
 }
 

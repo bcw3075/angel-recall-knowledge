@@ -284,6 +284,8 @@ t("RK-9: steady numbers leave out what is happening to it now", () => {
   const b = { items: { get: id => live.find(i => i.id === id), filter: f => live.filter(f) } };
   assert.equal(tempPart({ modifiers: [{ slug: "heroism", label: "Heroism", type: "status", modifier: 1, source: "Compendium.pf2e.pathfinder-monster-core.Actor.f.Item.l9HR" }] }, b), 1);
   assert.equal(tempPart({ modifiers: [{ slug: "heroism", label: "Heroism", type: "status", modifier: 1, source: null }] }, b), 1, "by the short name when there is no source");
+  /* a raised shield: PF2e's own `raised-shield` modifier, source null (a Hobgoblin Soldier, read live 2026-12-18) */
+  assert.equal(tempPart({ modifiers: [{ slug: "base", modifier: 8, source: null }, { slug: "raised-shield", type: "circumstance", modifier: 2, source: null }] }, b), 2);
 });
 t("RK-15: a clock set back counts as no time gone by", () => {
   const c = A(newCard({}), { sec: "weaknesses", degree: D.F, now: 1000 }).card;
