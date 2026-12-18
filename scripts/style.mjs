@@ -15,6 +15,8 @@ const CSS = `
 .${ID}-card .rk-sec:focus-visible { outline: 3px solid #f2b84b; outline-offset: 1px; }
 .${ID}-card .rk-sec.rk-picked { background: #efdcc0; border-color: #7a1f1f; }
 .${ID}-card .rk-sec-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.${ID}-card .rk-ask { all: unset; cursor: pointer; display: block; flex: 1 1 auto; min-width: 0; border-radius: 4px; }
+.${ID}-card .rk-ask:focus-visible { outline: 3px solid #f2b84b; outline-offset: 2px; }
 .${ID}-card .rk-sec-name { font-weight: 700; font-size: 14px; color: #5b1414; }
 .${ID}-card .rk-sec-what { display: block; font-weight: 400; font-size: 12px; color: #6b5a48; }
 .${ID}-card .rk-sec-status { font-size: 11px; color: #6b5a48; }

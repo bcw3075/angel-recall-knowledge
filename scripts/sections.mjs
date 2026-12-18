@@ -47,9 +47,10 @@ export const slugOf = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, 
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const list = a => (a ?? []).filter(Boolean).join(", ");
 
-/* "2d6+7 piercing plus 1d6 fire" from [{formula, type}] */
+/* "2d6+7 piercing plus 1d6 persistent fire" from [{formula, type, category}]: PF2e's damage category
+ * (persistent, splash, precision) goes before the type (RK-4) */
 export function damageText(parts) {
-  return (parts ?? []).map(p => `${String(p.formula).replace(/\s+/g, "")} ${p.type ?? ""}`.trim()).join(" plus ");
+  return (parts ?? []).map(p => [String(p.formula).replace(/\s+/g, ""), p.category, p.type].filter(Boolean).join(" ")).join(" plus ");
 }
 
 export function attackText(a) {
@@ -89,7 +90,7 @@ export function buildSections(f) {
   for (const r of f.resistances ?? []) add("resistances", `r-${r.type}`, `Resistance: ${r.label}`, { data: r });
   for (const i of f.immunities ?? []) add("resistances", `i-${i.type}`, `Immune to ${i.label}`, { data: i });
 
-  const ability = (key, prefix, a) => add(key, `${prefix}-${slugOf(a.name)}`, `${a.name}${a.actions ? ` (${a.actions})` : ""}${a.traits?.length ? ` [${list(a.traits)}]` : ""}`, { html: a.html ?? "" });
+  const ability = (key, prefix, a) => add(key, `${prefix}-${slugOf(a.name)}`, `${a.name}${a.actions ? ` (${a.actions})` : ""}${a.traits?.length ? ` [${list(a.traits)}]` : ""}`, { html: a.html ?? "", desc: a.desc ?? "" });
   for (const a of f.abilities ?? []) ability("abilities", "a", a);
   for (const a of f.reactions ?? []) ability("reactions", "re", a);
   for (const a of f.attacks ?? []) add("attacks", `k-${slugOf(a.name)}`, attackText(a), { data: a });

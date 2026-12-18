@@ -6,11 +6,14 @@
 - `scripts/sections.mjs`, `scripts/rules.mjs`: pure logic with no Foundry globals (the card's sections from a creature's facts; DCs, degrees, the locks and the rest, what a result reveals, the lie), run by the unit tests in plain Node.
 - `scripts/facts.mjs`: reads a PF2e creature into plain facts. `scripts/store.mjs`: the shared cards and the one writer (the active GM's page), the socket. `scripts/lore.mjs`: the GM's Lore ruling. `scripts/roll.mjs`: the roll through PF2e's action.
 - `scripts/card.mjs`: the card window (player and GM views); `scripts/list.mjs`: "What we know"; `scripts/entry.mjs`: the ways in; `scripts/style.mjs`: the styles, put in the page from code.
-- `tools/test/unit.mjs`: the unit tests (`node tools/test/unit.mjs`). `tools/setup/`: page checks run through the bridge's `run_script`.
+- `scripts/shapes.mjs`: the PF2e and PF2e HUD names the module leans on, checked once at `ready`.
+- `tools/test/unit.mjs`: the unit tests (`node tools/test/unit.mjs`), with `tools/test/stubs.mjs` standing in for Foundry's globals so every script loads. `tools/setup/`: page checks run through the bridge's `run_script`. `tools/release-check.py`: the committed zip against the source (run by GitHub on every push, `.github/workflows/tests.yml`).
+- `scripts/ids.mjs` also holds `esc` and `safeKey`, used by every file (one copy each).
 - `NOTICE.md`: the licence notice of PF2e Recall Knowledge Assistant, whose code parts of `rules.mjs`, `lore.mjs` and `roll.mjs` adapt (the notice is in those files too).
 
 ## Data
-- World setting `cards` (hidden): `{ [kind]: card }`. A kind is the creature's compendium source (unless the creature was renamed away from it; "Elite " and "Weak " don't count), else its world actor's uuid, made safe for a key (`kindOf` in `store.mjs`); the actor flag `angel-recall-knowledge.kind` overrides it ("own", or a key to share). The actor flag `none` (this module's scope) keeps a creature off the cards for players (`offCards`). A card: `name`, `img`, `ref` (an actor uuid to draw it from), `identified`, `known` (`{ section: "all" | [line ids] }`), `src` (its compendium entry, for when the world actor `ref` is gone), `lies` (`{ section: { lines: [{ id } | { text }], by, at, wrong, wrongAt } }`: `{ id }` a true line the party knew, `{ text, type }` a made-up one, `type` the damage type for weaknesses and resistances), `chars` (`{ actor id: { name, failAt, crit, critAt, tries, lastAt } }`, world-time seconds), `lore` (the GM's text).
+- World setting `cards` (hidden): `{ [kind]: card }`. A kind is the creature's compendium source (unless the creature was renamed away from it; "Elite " and "Weak " don't count), else its world actor's uuid, made safe for a key (`kindOf` in `store.mjs`); the actor flag `angel-recall-knowledge.kind` overrides it ("own", or a key to share). The actor flag `none` (this module's scope) keeps a creature off the cards for players (`offCards`). A card: `name`, `img`, `ref` (an actor uuid to draw it from), `identified`, `known` (`{ section: "all" | [line ids] }`), `src` (its compendium entry: a shared card is drawn from it when the world actor `ref` is gone), `lies` (`{ section: { lines: [{ id } | { text }], by, wrong } }`: `{ id }` a true line the party knew, `{ text, type }` a made-up one, `type` the damage type for weaknesses and resistances), `chars` (`{ actor id: { name, failAt, crit, tries, lastAt } }`, world-time seconds), `lore` (the GM's text), and since 0.2.0 `seen` (`{ section: [{ id, text, desc? }] }`: the lines the party knows, in words, so the card can be drawn without its creature), `total` (`{ section: number of lines }`, for the counts) and `head` (the line under the name, once identified). The data version is `v` (2 since 0.2.0); older cards are brought up once by `migrateCards` (rules.mjs), on the active GM's page at `ready`.
+- Which card a creature uses is settled on the active GM's page (the `kind` flag) when its token is made or its scene is shown, and at its first try; a page that can't read the compendium entry's name never guesses that a creature shares it.
 - Only the active GM's page writes it, one change at a time (`mutate`). Players' tries and other GM pages' edits arrive over the module's socket (`SOCKET` in `ids.mjs`) and get a reply.
 
 ## Rules for every change
@@ -25,8 +28,8 @@ The build protocol of `bcw3075/foundry-mod-tools`: `guide start`, guide --diff, 
 <!-- feature-index:start -->
 | Feature | Doc | Owns | Checks |
 |---|---|---|---|
-| asking | `docs/features/asking.md` | scripts/rules.mjs, scripts/roll.mjs, scripts/lore.mjs, scripts/store.mjs | 11 |
-| card | `docs/features/card.md` | scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs | 8 |
-| module | `docs/features/module.md` | scripts/main.mjs, scripts/ids.mjs, module.json, tools/test/unit.mjs, tools/setup/calendar-off.js | 3 |
+| asking | `docs/features/asking.md` | scripts/rules.mjs, scripts/roll.mjs, scripts/lore.mjs, scripts/store.mjs | 13 |
+| card | `docs/features/card.md` | scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs | 12 |
+| module | `docs/features/module.md` | scripts/main.mjs, scripts/ids.mjs, scripts/shapes.mjs, module.json, tools/test/unit.mjs, tools/test/stubs.mjs, tools/setup/calendar-off.js, tools/setup/shapes.js, tools/release-check.py, .github/workflows/tests.yml | 5 |
 | ways-in | `docs/features/ways-in.md` | scripts/entry.mjs, scripts/list.mjs | 6 |
 <!-- feature-index:end -->

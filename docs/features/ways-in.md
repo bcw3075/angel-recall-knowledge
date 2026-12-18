@@ -17,7 +17,7 @@ How a card opens: the brain button, PF2e HUD's Recall Knowledge button, PF2e's o
 - The token controls get a brain tool (`getSceneControlButtons`, button): one creature targeted opens its card, more than one warns, none opens "What we know".
 - PF2e HUD's sidebar button (`[data-action="roll-statistic-action"][data-key="recall-knowledge"]`) is caught by a click listener on the document in the capture phase, before the HUD's own handler; with one creature targeted it opens the card instead, with several it warns, with none it opens "What we know" with a note (whose panel it is: an actor uuid on the panel if any, else PF2e HUD's saved actor for the persistent panel in its "manual" mode (client settings `persistent.selection` and `persistent.savedActor`, 2.57.1, seen live 0.1.1), else the controlled token's actor: PF2e HUD 2.57.1 names no actor on the button, seen live 0.1.0).
 - PF2e's `recall-knowledge` action's `use` is wrapped on the action object: with one creature targeted and no module mark on the call, it opens the card and returns `[]`; the module's own roll passes the mark (`MARK` in roll.mjs) and goes through.
-- `rowsFor` lists cards: players see one only once they know something on it (its name only once identified).
+- `rowsFor` (rules.mjs since 0.2.0, so it is unit-tested) lists cards: players see one only once they know something on it (its name only once identified), counted as the card shows it (`partyState`); a player gets no row for a creature the GM keeps off the cards (0.2.0). A forgotten card's chat button says "That card was forgotten" (0.2.0).
 
 ## Checks
 - (wi-1) {live} {player} The brain button with one creature targeted opens its card; with none, "What we know".

@@ -60,7 +60,7 @@ function hudActorOf(b) {
         const a = saved ? fromUuidSync(saved) : null;
         if (a) return a;
       }
-    } catch (e) { /* PF2e HUD without these settings: fall back to the selection */ }
+    } catch { /* PF2e HUD without these settings: fall back to the selection */ }
   }
   return canvas.tokens?.controlled?.[0]?.actor ?? null;
 }

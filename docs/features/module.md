@@ -1,6 +1,6 @@
 ---
 feature: module
-files: [scripts/main.mjs, scripts/ids.mjs, module.json, tools/test/unit.mjs, tools/setup/calendar-off.js]
+files: [scripts/main.mjs, scripts/ids.mjs, scripts/shapes.mjs, module.json, tools/test/unit.mjs, tools/test/stubs.mjs, tools/setup/calendar-off.js, tools/setup/shapes.js, tools/release-check.py, .github/workflows/tests.yml]
 functions: []
 dependsOn: []
 since: 0.1.0
@@ -16,12 +16,18 @@ The module itself: its settings, its hooks, the API other modules and tests use.
 - `init`: the world settings `cards` (hidden, the shared cards; its `onChange` redraws every open card and the list) and `takeOver` (shown, on by default; its hint names what it takes over, including PF2e HUD's button with nothing targeted since 0.1.1); the token controls' brain button.
 - `ready`: the styles, the socket, the Lore ruling's socket handlers, PF2e HUD's button, PF2e's action; `game.modules.get("angel-recall-knowledge").api`: `open(tokenOrActor, { roller, statistic })`, `openFromTargets`, `openKind(kind)`, `list()`, `openCards()`, `cards()`, `card(kind)`, `kindOf(actor)`, `sections(actor)`, `edit({ op, kind, key, sec, text })`, `attempt({ targetUuid, actorUuid, section, statistic, total, nat, assurance })` (GM only: a try as if a player made it, for tests) and `resolveActor(uuid)`.
 - `updateWorldTime` redraws open cards whose rests or steps changed (checked at most twice a second), so a rest ends on screen when the clock passes it; `userConnected` redraws them and lets a waiting Lore question lapse.
-- `renderChatMessageHTML`: the "Open the card" button on the module's chat cards, and the GM whisper's "Unlock" (removed on a player's page).
+- `renderChatMessageHTML`: the "Open the card" button on the module's chat cards, and the GM whisper's "Unlock" (removed on a player's page); only on a message with the module's `card` flag written by a GM (0.2.0: a player's message can't carry these buttons).
+- `updateActor`, `createItem`, `updateItem`, `deleteItem`, `deleteActor`: an open card follows its creature (0.2.0); on the active GM's page a deleted creature's cards move to another world actor of the same kind, else keep what they kept (`onActorDeleted`).
+- `canvasReady` and `createToken`, on the active GM's page: every creature on the scene gets its card settled (`settleKind`) before a player can target it (0.2.0), so a player's page never guesses which card a renamed creature uses.
+- At `ready` on the active GM's page: old cards are brought up to the data version (`migrateCards`, `v` 2 since 0.2.0), and the PF2e and PF2e HUD names the module leans on are checked once (`missingShapes`, shapes.mjs): a missing one warns the GM by name. The same list is the page check `shapes`.
+- Tests (0.2.0, RK-6): `tools/test/stubs.mjs` stands in for Foundry's globals, so the unit tests load every script; every test runs and the run fails at the end. GitHub runs them on every push with `tools/release-check.py` (RK-21): the committed zip must be exactly the source files and the manifest's version, so a push that skipped the gate fails loudly.
 
 ## Checks
 - (md-1) {live} The module loads in PF2 Test with no console error on the Bridge's page, Angel's and Test Player's; `api` is there; the setting shows in Configure Settings.
 - (md-2) {live} Only the active GM's page writes the cards: a player's try with two GM pages online makes one change and one pair of chat cards.
 - (md-3) {unit} Hook handlers have block bodies; every script parses; the Assistant's licence notice is in the files that use its code.
+- (md-4) {live} After the install the cards from 0.1.x open as before and carry `v` 2; the GM sees no "has moved" warning on PF2e 8.7.2.
+- (md-5) {live} A player-typed chat message holding the module's button class wires nothing on the GM's page.
 
 ## Traps
 

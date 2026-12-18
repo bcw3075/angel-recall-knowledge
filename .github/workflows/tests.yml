@@ -1,0 +1,15 @@
+# Code review RK-6 and RK-21 (0.2.0): the unit tests, and a check that the committed zip is the gate's build
+# of this tree, on every push and pull request (Foundry installs whatever `main` holds).
+name: tests
+on: [push, pull_request]
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/test/unit.mjs
+      - name: the committed zip matches the source and the version
+        run: python3 tools/release-check.py

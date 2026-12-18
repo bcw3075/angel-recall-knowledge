@@ -16,7 +16,8 @@
   "closeOutAtLeast": 3,
   "planDoc": "plan/recall-knowledge-plan.md",
   "pageChecks": [
-    {"id": "calendar-off", "why": "Simple Calendar Reborn's open-on-load comes back on (per browser, every fresh hidden session) and its window covers the canvas", "script": "tools/setup/calendar-off.js", "pages": "run_script on target bridge, on each started session (gm, player), and in the browser pane's console if it is joined"}
+    {"id": "calendar-off", "why": "Simple Calendar Reborn's open-on-load comes back on (per browser, every fresh hidden session) and its window covers the canvas", "script": "tools/setup/calendar-off.js", "pages": "run_script on target bridge, on each started session (gm, player), and in the browser pane's console if it is joined"},
+    {"id": "shapes", "why": "PF2e or PF2e HUD can rename what the card reads (identificationDCs, the Recall Knowledge action, the HUD's settings); the card then quietly shows less (code review, 0.2.0)", "script": "tools/setup/shapes.js", "pages": "run_script on target bridge (one page is enough: it reads the system, not the page); after the module is installed"}
   ],
   "handoff": {
     "load": "Load working-with-rhea, foundry-module-dev and recall-knowledge; attach and clone, one at a time, this repo, bcw3075/foundry-mod-tools and the private plan repo (push access) into /home/claude/<repo>; the plan is plan/recall-knowledge-plan.md in the private repo (pass it as --plan), the design plan/recall-knowledge-design.md.",

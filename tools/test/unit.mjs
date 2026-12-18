@@ -1,11 +1,25 @@
-/* Unit tests for the pure logic: node tools/test/unit.mjs */
+/* Unit tests: node tools/test/unit.mjs. The pure logic directly; the Foundry-side files through a thin
+ * stand-in for Foundry's globals (stubs.mjs, imported first: card.mjs reads them as it loads). */
+import { uuids, actors, resetSettings, fakeActor, written } from "./stubs.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
-import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
+import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
+import { kindOf, namedFor, handleEdit, cards } from "../../scripts/store.mjs";
+import { readFacts, plain, cutText, unlink, tempPart } from "../../scripts/facts.mjs";
+import "../../scripts/card.mjs";
+import "../../scripts/list.mjs";
+import "../../scripts/lore.mjs";
+import "../../scripts/entry.mjs";
+import "../../scripts/main.mjs";
 
-let n = 0; const t = (name, f) => { try { f(); n++; } catch (e) { console.error(`FAIL: ${name}`); throw e; } };
+/* every test runs; the run fails at the end if any did (RK-6) */
+let n = 0; const failed = []; const pending = [];
+const t = (name, f) => {
+  const fail = e => { failed.push(name); console.error(`FAIL: ${name}\n`, e); };
+  try { const r = f(); if (r?.then) pending.push(r.then(() => { n++; }, fail)); else n++; } catch (e) { fail(e); }
+};
 const dir = new URL("../../scripts/", import.meta.url);
 
 t("every script parses", () => { for (const f of readdirSync(dir)) if (f.endsWith(".mjs")) execFileSync(process.execPath, ["--check", new URL(f, dir).pathname]); });
@@ -19,6 +33,8 @@ t("hook handlers have block bodies", () => {
 });
 t("licence notice travels with the Assistant's code", () => {
   for (const f of ["rules.mjs", "lore.mjs"]) { const s = readFileSync(new URL(f, dir), "utf8"); assert.match(s, /Copyright \(c\) 2026 Vachna/); assert.match(s, /THE SOFTWARE IS PROVIDED "AS IS"/); }
+  /* roll.mjs follows the Assistant's roll.js too: its short credit names the licence and where the full notice is */
+  const roll = readFileSync(new URL("roll.mjs", dir), "utf8"); assert.match(roll, /MIT, Copyright \(c\) 2026 Vachna/); assert.match(roll, /full\s+licence\s+\*?\s*notice is in rules\.mjs and lore\.mjs/);
 });
 
 /* a hydra-like creature, from PF2e's Monster Core data as read live 2026-12-05, plus made-up resistances */
@@ -198,4 +214,138 @@ t("what it is reads as a clause, the same for a lie (live test 0.1.0)", () => {
 t("every section has a hint of what it holds (0.1.2)", () => { for (const k of SECTION_KEYS) assert.ok(SECTION_HINTS[k], k); assert.equal(Object.keys(SECTION_HINTS).length, SECTION_KEYS.length); assert.match(SECTION_HINTS.defences, /saves/); });
 t("unknown section names throw", () => { assert.throws(() => A(newCard({}), { sec: "nope", degree: D.S })); });
 
+/* ---- 0.2.0: the code review's findings (RK-1 to RK-22, and the private notes) ---- */
+t("RK-1: two made-up lies never name the same damage type", () => {
+  const f2 = { ...facts, weaknesses: [], resistances: [{ type: "bleed", value: 3, label: "bleed 3", typeLabel: "bleed", invertible: false }], immunities: [] };
+  const S2 = buildSections(f2);
+  let card = applyAttempt(newCard({}), S2, f2, { key: "bo", name: "Bo", sec: "identity", degree: D.S, now: 0, rng: () => 0 }).card;
+  card = applyAttempt(card, S2, f2, { key: "ash", name: "Ash", sec: "weaknesses", degree: D.CF, now: 1, rng: () => 0 }).card;
+  card = applyAttempt(card, S2, f2, { key: "cy", name: "Cy", sec: "resistances", degree: D.CF, now: 2, rng: () => 0 }).card;
+  const w = card.lies.weaknesses.lines.find(l => l.type)?.type, r = card.lies.resistances.lines.find(l => l.type)?.type;
+  assert.ok(w && r && w !== r, `${w} / ${r}`);
+});
+t("RK-2: the entry's name must be whole words of the creature's", () => {
+  assert.equal(namedFor("Giant Rat A", "Giant Rat"), true); assert.equal(namedFor("Elite Giant Rat", "Giant Rat"), true);
+  assert.equal(namedFor("Pirate Captain", "Rat"), false); assert.equal(namedFor("Strategist Morat", "Rat"), false); assert.equal(namedFor("Boozer the Brute", "Ooze"), false);
+  assert.equal(namedFor("Goblin Warrior (2)", "Goblin Warrior"), true); assert.equal(namedFor("Lord Vex", "Goblin Warrior"), false);
+});
+t("RK-2, RKS-1: which card a creature uses, on a GM's page and a player's", () => {
+  const src = "Compendium.pf2e.pathfinder-monster-core.Actor.rat";
+  uuids.set(src, { name: "Rat" });
+  const pirate = fakeActor({ id: "p1", name: "Pirate Captain", source: src });
+  const rat = fakeActor({ id: "r1", name: "Rat B", source: src });
+  assert.equal(kindOf(pirate, true), "Actor_p1"); assert.equal(kindOf(rat, true), "Compendium_pf2e_pathfinder-monster-core_Actor_rat");
+  uuids.delete(src);   /* a player's page without the compendium's index: never guesses "shares" */
+  assert.equal(kindOf(rat, false), "Actor_r1");
+  rat.flags["angel-recall-knowledge"].kind = src;   /* once the GM's page has settled it, every page agrees */
+  assert.equal(kindOf(rat, false), "Compendium_pf2e_pathfinder-monster-core_Actor_rat");
+});
+t("RK-3: what the party learned is kept on the card, and can be drawn without the creature", () => {
+  let card = A(newCard({}), { sec: "abilities", degree: D.S }).card;
+  recordSeen(card, S, "Huge · Beast · Creature 6");
+  assert.deepEqual(Object.keys(card.seen).sort(), ["abilities", "identity"]);
+  assert.equal(card.seen.identity.length, 1, "only the name line of what it is"); assert.equal(card.head, "Huge · Beast · Creature 6");
+  assert.equal(card.total.abilities, 2);
+  const drawn = seenSections(card, S.map(s => ({ ...s, lines: [] })));
+  assert.equal(drawn.find(s => s.key === "abilities").lines.length, 2); assert.equal(drawn.find(s => s.key === "defences").lines.length, 0);
+  assert.equal(partyState(card, "identity", card.total.identity), "partial");
+});
+t("RK-4: persistent damage keeps its word, also in a lie", () => {
+  assert.equal(damageText([{ formula: "1d8+4", type: "piercing" }, { formula: "1d6", type: "fire", category: "persistent" }]), "1d8+4 piercing plus 1d6 persistent fire");
+  const f2 = { ...facts, attacks: [{ name: "Jaws", bonus: 9, ranged: false, range: "", traits: [], damage: [{ formula: "1d6", type: "bleed", category: "persistent" }], effects: [] }] };
+  assert.match(lieLines(newCard({}), buildSections(f2).find(s => s.key === "attacks"), f2, () => 0)[0].text, /1d6 persistent bleed/);
+});
+t("RK-5: \"known\" is counted one way, as the player's card shows it", () => {
+  const c = newCard({}); c.identified = true;
+  c.known.weaknesses = ["w-slashing"]; c.lies.weaknesses = { lines: [{ text: "Weakness: cold 5", type: "cold" }], by: "Bo", wrong: false };
+  c.known.senses = ["perception", "speed"]; c.total = { weaknesses: 1, senses: 2 };
+  assert.equal(partyState(c, "weaknesses", 1), "all"); assert.equal(partyState(c, "senses", 2), "all"); assert.equal(partyState(c, "senses", 3), "partial");
+  const [row] = rowsFor({ k: c }, false, SECTION_KEYS);
+  assert.equal(row.known, 2); assert.equal(row.partial, 0, "no extra \"in part\" for a section holding a lie");
+  assert.equal(sectionView(c, sec("senses")).state, "all");
+});
+t("RK-8: an attack effect the module can't name shows by its slug", async () => {
+  const f = await readFacts(npc({ melee: [{ id: "m1", name: "Fangs", isRanged: false, system: { traits: { value: [] }, range: {}, damageRolls: {}, attackEffects: { value: ["grab", "venom-x"] } } }] }));
+  assert.deepEqual(f.attacks[0].effects, ["PF2E.Grab", "venom-x"]);
+});
+t("RK-7: a creature's Lores are on its Skills line; untrained skills PF2e adds aren't", async () => {
+  const f = await readFacts(npc({ skills: { athletics: { label: "Athletics", mod: 12, modifiers: [] }, arcana: { label: "Arcana", mod: 2, modifiers: [] }, "sailing-lore": { label: "Sailing Lore", mod: 8, lore: true, modifiers: [] } }, sourceSkills: { athletics: {} } }));
+  assert.deepEqual(f.skills.map(s => `${s.label} ${s.mod}`), ["Athletics 12", "Sailing Lore 8"]);
+});
+t("RK-9: steady numbers leave out what is happening to it now", () => {
+  const a = { items: { get: id => ({ own: { type: "action" }, eff: { type: "effect" } })[id] } };
+  const stat = { modifiers: [
+    { slug: "frightened", type: "status", modifier: -2 }, { slug: "raised-shield", type: "circumstance", modifier: 2, source: "Actor.a.Item.eff" },
+    { slug: "x", type: "status", modifier: -1 }, { slug: "aura", type: "status", modifier: 1, source: "Actor.a.Item.own" }, { slug: "base", type: "untyped", modifier: 8 },
+  ] };
+  assert.equal(tempPart(stat, a), -1, "frightened -2, shield +2, spell -1 out; its own aura and the base stay");
+});
+t("RK-15: a clock set back counts as no time gone by", () => {
+  const c = A(newCard({}), { sec: "weaknesses", degree: D.F, now: 1000 }).card;
+  assert.equal(charState(c, "ash", 900).resting, true); assert.equal(charState(c, "ash", 900).restLeft, REST_SECONDS);
+  assert.equal(charState(c, "ash", 1000 + REST_SECONDS).resting, false);
+});
+t("RK-16: a lie is never the truth", () => {
+  const card = A(newCard({}), { key: "bo", name: "Bo", sec: "defences", degree: D.S }).card;   /* identified: the name line known */
+  /* nothing to turn round in resistances: a made-up one */
+  const f2 = { ...facts, weaknesses: [], resistances: [], immunities: [] };
+  const r = lieLines(card, buildSections(f2).find(s => s.key === "resistances"), f2, () => 0);
+  assert.equal(r.length, 1); assert.match(r[0].text, /^Resistance: /);
+  /* one speed: slower */
+  const f3 = { ...facts, speeds: ["25 feet"] };
+  assert.equal(lieLines(card, buildSections(f3).find(s => s.key === "senses"), f3, () => 0).find(l => /Speed/.test(l.text ?? "")).text, "Speed 15 feet");
+  /* every false trait already real: one trait left out */
+  const f4 = { ...facts, traits: ["Beast", "Amphibious"], falseTraits: [] };
+  assert.equal(lieLines(card, buildSections(f4).find(s => s.key === "identity"), f4, () => 0).find(l => l.text)?.text, "Traits: Beast");
+  /* an empty section: "Nothing notable" is the truth, recorded as the truth and said so */
+  const res = A(card, { sec: "spells", degree: D.CF });
+  assert.equal(res.outcome.kind, "lie"); assert.equal(res.outcome.truthful, true); assert.equal(res.card.lies.spells, undefined); assert.equal(res.card.known.spells, "all");
+  assert.equal(charState(res.card, "ash", 1001).crit, true, "still a critical-failure lock");
+  assert.equal(lieIsTruth(sec("abilities"), []), false);
+});
+t("RK-17: an innate spell's uses a day", async () => {
+  const sp = (name, max, cantrip = false) => ({ name, isCantrip: cantrip, rank: 4, system: { location: { value: "e1", uses: { value: max, max } } } });
+  const f = await readFacts(npc({ entries: [{ id: "e1", name: "Divine Innate Spells", system: { prepared: { value: "innate" }, spelldc: { dc: 20, value: 12 } } }], spells: [sp("Chain Lightning", 3), sp("Heal (At Will)", 1), sp("Fly", 1)] }));
+  assert.deepEqual(f.spells[0].ranks[0].spells, ["Chain Lightning (×3)", "Heal (At Will)", "Fly"]);
+});
+t("RK-20 and RKS-5: text is parsed, the GM's secrets left out, and cut at a sentence", () => {
+  assert.equal(plain('<p>Seen <b>here</b>.</p><section class="secret"><p>GM only</p></section>'), "Seen here .");
+  assert.equal(unlink("Uses @UUID[Compendium.x.Item.y]{Grab} and @Check[fortitude|dc:20]."), "Uses Grab and .");
+  const long = `${"A sentence here. ".repeat(40)}`;
+  const cut = cutText(long, 600);
+  assert.ok(cut.length <= 602 && cut.endsWith("…") && /\. …$/.test(cut), cut.slice(-20));
+  assert.equal(cutText("short", 600), "short");
+});
+t("RK-22, data version: old cards are brought up to date once", () => {
+  const all = { k: { v: 1, name: "X", known: {}, lies: { weaknesses: { lines: [], by: "Bo", at: 5, wrong: true, wrongAt: 6 } }, chars: { a: { crit: true, critAt: 3 } } } };
+  assert.equal(migrateCards(all), true); assert.equal(all.k.v, CARD_VERSION); assert.deepEqual(all.k.seen, {});
+  assert.equal(all.k.lies.weaknesses.at, undefined); assert.equal(all.k.chars.a.critAt, undefined); assert.equal(all.k.chars.a.crit, true);
+  assert.equal(migrateCards(all), false);
+});
+t("RK-13: a GM edit on a creature with no card makes it in one write; Forget never makes one", async () => {
+  resetSettings({}); written.length = 0;
+  const gob = fakeActor({ id: "g1", name: "Goblin", img: "g.png", itemTypes: {}, items: { find: () => null, get: () => null }, system: {}, prototypeToken: {} });
+  actors.set("g1", gob); uuids.set("Actor.g1", gob);
+  const f = await handleEdit({ op: "forget", kind: "Actor_g1" });
+  assert.equal(f.ok, false); assert.equal(written.length, 0); assert.deepEqual(cards(), {});
+  const r = await handleEdit({ op: "show", kind: "Actor_g1", sec: "defences", targetUuid: "Actor.g1" });
+  assert.equal(r.ok, true); assert.equal(written.length, 1, "one write");
+  assert.equal(cards().Actor_g1.known.defences, "all"); assert.equal(cards().Actor_g1.total.defences, 1);
+  const h = await handleEdit({ op: "hide", kind: "Actor_g1", sec: "defences" });
+  assert.equal(h.ok, true); assert.equal(cards().Actor_g1.known.defences, undefined);
+  assert.equal((await handleEdit({ op: "forget", kind: "Actor_g1" })).ok, true); assert.deepEqual(cards(), {});
+});
+
+/* a stand-in PF2e creature for readFacts */
+function npc({ melee = [], skills = {}, sourceSkills = {}, entries = [], spells = [] } = {}) {
+  return {
+    name: "Test", type: "npc", level: 2, system: { traits: { value: [] }, attributes: { ac: { value: 15 }, hp: { max: 20 } }, details: {}, perception: { senses: [] }, actions: [] },
+    _source: { system: { skills: sourceSkills } }, skills, saves: {}, attributes: {},
+    itemTypes: { melee, spellcastingEntry: entries, spell: spells, action: [] },
+    items: { find: () => null, get: () => null },
+  };
+}
+
+await Promise.all(pending);
+if (failed.length) { console.error(`${failed.length} unit test group(s) failed: ${failed.join("; ")}`); process.exit(1); }
 console.log(`${n} unit test groups passed`);

@@ -19,7 +19,11 @@ The card window: the creature's whole stat block, every section the party hasn't
 - **A renamed creature gets its own card** (Fable pass, Angel's call): a creature whose name no longer contains its compendium entry's (a boss made from a plain creature, "Lord Vex") has its own card; "Goblin Warrior A" (Encounter Builder's copies) and "Elite Goblin Warrior" share the plain one's. The GM tools say which card a creature uses and switch it ("Give it its own card", "Share the … card"), a flag on the world actor (`kind`). The GM's page writes that flag the first time a creature's card is used (`settleKind`), so renaming it later doesn't move it, and every page reads the same card even when a player's page can't see the compendium.
 - **Kept off the cards** (Fable pass): a GM tick on a creature (disguised, secret, a mimic) makes it act exactly like a non-creature for players: no card, PF2e's own roll, the same warning as for loot.
 - **Show everything** (Fable pass): one GM press for a creature the party already knows well (every section and the name).
-- **Steady numbers** (Fable pass, read live): the card shows what the creature is, not how it is doing: conditions (frightened, off-guard) are taken back out of AC, saves, Perception, skills, strikes and spell DCs; elite and weak stay in, strikes included.
+- **Steady numbers** (Fable pass, read live; widened in 0.2.0, RK-9, Angel's rule): the card shows what the creature is, not how it is doing. Taken back out of AC, saves, Perception, skills, strikes, spell DCs and now speeds: conditions (frightened, off-guard), and any status or circumstance modifier that doesn't come from one of the creature's own lasting items (a raised shield, cover, a spell's penalty: those come from effects or from nothing on it). Its own abilities' bonuses and elite and weak stay in, strikes included.
+- **Kept for good, in words** (0.2.0, RK-3, Angel's call on the review's fix): a card keeps what the party learned as text (`seen`: the known lines, an ability's description as plain text, and the line under the name once identified) and each section's number of lines (`total`). When its creature's sheet can't be read (the world actor deleted, a player's page that can't open the bestiary), the card opens from that copy with a line saying so, and asks nothing. A renamed creature's own card is never drawn from the plain creature it was made from (it used to show the plain creature's name and numbers).
+- **What the party knows is counted one way** (0.2.0, RK-5): the GM's view ("Party knows", "Party knows part", the GM tools' count) and "What we know" use `partyState`, exactly what the player's card shows; Hide is offered whenever the party has anything in a section, lines learned one at a time included.
+- **The card follows its creature** (0.2.0, RK-10): an open card reads the creature again when it or its items change, and closes on players' pages when the GM keeps it off the cards; a deleted creature's open card goes on from what the card kept.
+- **More of the stat block, as PF2e prints it** (0.2.0): persistent, splash and precision damage keep that word (RK-4); the Skills line has the creature's Lores and leaves out the untrained skills PF2e adds (RK-7); innate spells show their uses a day, "(×3)" (RK-17; at will and constant are in PF2e's own names); an attack effect with no name shows its slug (RK-8); the "about" text is cut at a sentence end with "…" (RK-20).
 - **The name** shows to players only once the creature is identified (any success); until then "Unknown creature", "Level ?".
 
 ## How it works
@@ -35,6 +39,10 @@ The card window: the creature's whole stat block, every section the party hasn't
 - The GM's Lore lines are keyed by their own text (`textKey`), so adding or removing a line never moves what the party knows (0.1.0 review).
 - The asking side: the character (the party's characters, a player only their own; the controlled token first), the skills PF2e's `identificationDCs` names (its skills) with Confident / Uncertain / Unfamiliar against the DC this try would have, the character's Assurance for those skills (its fixed result), every Lore ("GM decides"), then Recall Knowledge. A resting character, or one past incredibly hard, gets the reason instead of the choices.
 - Styles are put into the page by `injectStyle` (a module's .css file is cached by the browser across releases).
+- Keyboard (0.2.0, RK-19): each section's name is a real button that asks (a section holds other controls, so it isn't a button itself); a redraw puts keyboard focus back on the control that had it.
+- A GM with no party members asks with any character a player owns (0.2.0, RK-11).
+- GM tool clicks go through one `gmRequest`: a refusal, no answer or an error says so on screen (0.2.0, RK-13).
+- Text from a creature (its notes, sense and language details) is turned into plain text by parsing (`DOMParser`), never by putting it into a live element (0.2.0).
 
 ## Checks
 - (cd-1) {live} {player} As Test Player, a targeted creature's card shows "Unknown creature", every section blurred the same, no real text in the page's HTML for a hidden section.
@@ -45,6 +53,10 @@ The card window: the creature's whole stat block, every section the party hasn't
 - (cd-6) {unit} The sections and their text are built from a creature's facts (the unit tests' hydra).
 - (cd-7) {live} {player} The GM tools: Show everything; Give it its own card and Share the card (the window reopens on the other card); Keep it off the cards (Test Player then gets the plain warning and no card).
 - (cd-8) {live} An elite creature shares the plain one's card; a renamed copy gets its own.
+- (cd-9) {live} {player} A card whose world actor was deleted opens from "What we know" with what the party learned and the "no longer here" line, as GM and as Test Player; a renamed boss's card isn't drawn from the plain creature.
+- (cd-10) {live} A strike with persistent damage reads "persistent" on the card; a creature with a Lore lists it under Skills; an innate spell with 3 uses reads "(×3)"; a raised shield doesn't change the AC shown.
+- (cd-11) {live} {player} An open card redraws when the GM edits its creature, and closes on Test Player's page when the GM ticks "Keep it off the cards".
+- (cd-12) {unit} Kept text, counts, steady numbers, Lores, uses, cut text (the unit tests).
 
 ## Traps
 

@@ -1,13 +1,14 @@
 /* Recall Knowledge: settings, hooks and the API. */
 import { ID } from "./ids.mjs";
 import { injectStyle } from "./style.mjs";
-import { registerSocket, request, cards, cardOf, kindOf, handleAttempt, resolveActor } from "./store.mjs";
+import { registerSocket, request, cards, cardOf, kindOf, handleAttempt, resolveActor, settleKind, settleScene, onActorDeleted, migrate } from "./store.mjs";
 import { registerLore, onUserConnection } from "./lore.mjs";
-import { openCard, openKind, refreshCards, openCards } from "./card.mjs";
+import { openCard, openKind, refreshCards, openCards, onActorChanged } from "./card.mjs";
 import { openList, refreshList } from "./list.mjs";
 import { controlHook, hudHook, wrapAction, openFromTargets } from "./entry.mjs";
 import { readFacts } from "./facts.mjs";
 import { buildSections } from "./sections.mjs";
+import { missingShapes } from "./shapes.mjs";
 
 let timeTimer = null;
 
@@ -36,16 +37,43 @@ Hooks.once("ready", () => {
     attempt: data => (game.user.isGM ? (game.users.activeGM?.isSelf ? handleAttempt(data, game.user) : request("attempt", data)) : null),
     resolveActor,
   };
+  if (game.users.activeGM?.isSelf) {
+    migrate().catch(e => console.error(`${ID} |`, e));
+    /* PF2e and PF2e HUD names the module leans on: one warning when one has moved */
+    const missing = missingShapes();
+    if (missing.length) {
+      console.warn(`${ID} | PF2e names not found: ${missing.join(", ")}`);
+      ui.notifications.warn(`Recall Knowledge: PF2e's ${missing.join(", ")} has moved; the card may show less.`);
+    }
+  }
 });
 
 Hooks.on("userConnected", (user, connected) => { onUserConnection(user, connected); refreshCards(); });
 Hooks.on("updateWorldTime", () => { if (timeTimer) return; timeTimer = setTimeout(() => { timeTimer = null; refreshCards({ clock: true }); }, 500); });
+
+/* an open card follows its creature (RK-10) */
+Hooks.on("updateActor", actor => { onActorChanged(actor); });
+Hooks.on("deleteActor", actor => { onActorChanged(actor, { deleted: true }); onActorDeleted(actor).catch(e => console.error(`${ID} |`, e)); });
+for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, item => { if (item.parent?.documentName === "Actor") onActorChanged(item.parent); });
+
+/* the active GM's page settles which card each creature uses before a player can target it (RKS-1) */
+Hooks.on("canvasReady", cv => { settleScene(cv?.scene).catch(e => console.error(`${ID} |`, e)); });
+Hooks.on("createToken", token => { if (game.users.activeGM?.isSelf && token.actor?.type === "npc") settleKind(token.actor).catch(e => console.error(`${ID} |`, e)); });
+
 Hooks.on("renderChatMessageHTML", (message, html) => {
+  /* only the module's own cards, written by a GM's page (RKS-2): a player's message can't carry these buttons */
+  if (!message?.getFlag?.(ID, "card") || !message.author?.isGM) return;
   const root = html instanceof HTMLElement ? html : html?.[0];
   for (const b of root?.querySelectorAll?.(`.${ID}-open`) ?? []) b.addEventListener("click", ev => { ev.preventDefault(); openKind(b.dataset.kind); });
   /* the GM whisper's Unlock (a critical-failure lock, rk-11) */
   for (const b of root?.querySelectorAll?.(`.${ID}-unlock`) ?? []) {
     if (!game.user.isGM) { b.remove(); continue; }
-    b.addEventListener("click", async ev => { ev.preventDefault(); const r = await request("edit", { op: "unlock", kind: b.dataset.kind, key: b.dataset.key }); if (r?.ok) ui.notifications.info("Unlocked."); });
+    b.addEventListener("click", async ev => {
+      ev.preventDefault();
+      try {
+        const r = await request("edit", { op: "unlock", kind: b.dataset.kind, key: b.dataset.key });
+        if (r?.ok) ui.notifications.info("Unlocked."); else ui.notifications.warn(r?.text ?? "The GM's page refused the Unlock.");
+      } catch (e) { console.error(`${ID} |`, e); ui.notifications.error("The Unlock failed (the console says why)."); }
+    });
   }
 });

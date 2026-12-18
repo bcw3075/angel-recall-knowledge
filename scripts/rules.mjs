@@ -56,16 +56,35 @@ export function likelihood(mod, dc, trained) {
 
 export const dcFor = (base, step) => base + STEPS[Math.min(step, STEPS.length - 1)][1];
 
+/* The card's data version: 2 since 0.2.0 (`total`, `seen` and `head`; see migrateCards). */
+export const CARD_VERSION = 2;
+
 export function newCard({ name, img, ref }) {
-  return { v: 1, name: name ?? "", img: img ?? "", ref: ref ?? "", identified: false, known: {}, lies: {}, chars: {}, lore: "" };
+  return { v: CARD_VERSION, name: name ?? "", img: img ?? "", ref: ref ?? "", identified: false, known: {}, lies: {}, chars: {}, lore: "", total: {}, seen: {}, head: "" };
 }
 
-/* One character's standing on one card at world time `now`. */
+/* Old cards keep working: run once on the active GM's page at `ready`. Returns true when anything changed.
+ * v1 to v2: the new fields start empty (filled the next time the card's creature is read) and the fields
+ * nothing read are dropped (a lie's `at` and `wrongAt`, a character's `critAt`). */
+export function migrateCards(all) {
+  let changed = false;
+  for (const c of Object.values(all ?? {})) {
+    if (!c || typeof c !== "object" || (c.v ?? 1) >= CARD_VERSION) continue;
+    c.total ??= {}; c.seen ??= {}; c.head ??= "";
+    for (const l of Object.values(c.lies ?? {})) { delete l.at; delete l.wrongAt; }
+    for (const ch of Object.values(c.chars ?? {})) delete ch.critAt;
+    c.v = CARD_VERSION; changed = true;
+  }
+  return changed;
+}
+
+/* One character's standing on one card at world time `now`. A clock set back to before a try counts as
+ * no time gone by (a rest set at 1000 still has its 10 minutes when the clock reads 900). */
 export function charState(card, key, now) {
   const c = card?.chars?.[key] ?? {};
-  const since = t => (t == null ? Infinity : now - t);
-  const restLeft = c.failAt != null && since(c.failAt) >= 0 && since(c.failAt) < REST_SECONDS ? REST_SECONDS - since(c.failAt) : 0;
-  const step = c.lastAt != null && since(c.lastAt) >= 0 && since(c.lastAt) < REST_SECONDS ? (c.tries ?? 0) : 0;
+  const since = t => (t == null ? Infinity : Math.max(0, now - t));
+  const restLeft = c.failAt != null && since(c.failAt) < REST_SECONDS ? REST_SECONDS - since(c.failAt) : 0;
+  const step = c.lastAt != null && since(c.lastAt) < REST_SECONDS ? (c.tries ?? 0) : 0;
   return { resting: restLeft > 0, restLeft, crit: !!c.crit, step, exhausted: step >= STEPS.length };
 }
 
@@ -107,6 +126,50 @@ export function sectionView(card, section) {
   return { state, lines, wrong: lie?.wrong ? lie.lines : null };
 }
 
+/* The one answer to "does the party know this section?", the same as the player's card shows it:
+ * "all" (known whole, every line learned one at a time, or an active lie, which reads as known),
+ * "partial" or "hidden". `lineCount` is the section's number of lines (the sections when the creature is
+ * read, else the count kept on the card); unknown (null) reads a list of lines as "partial". */
+export function partyState(card, key, lineCount = null) {
+  if (sectionAll(card, key) || activeLie(card, key)) return "all";
+  const a = Array.isArray(card.known?.[key]) ? card.known[key] : [];
+  if (!a.length) return "hidden";
+  return lineCount != null && a.length >= lineCount ? "all" : "partial";
+}
+
+/* Keep on the card what the party knows, in words (rk-6, kept for good: the card can still be drawn when
+ * its creature's sheet is gone, RK-3), and each section's number of lines (for the counts). Only lines the
+ * party knows are kept; an ability's description is kept as plain text (`desc`). `head` is the line under
+ * the name ("Huge · Beast · Creature 6"), kept once the creature is identified. Changes `c` in place. */
+export function recordSeen(c, sections, head = "") {
+  c.total = {}; c.seen = {};
+  for (const s of sections ?? []) {
+    c.total[s.key] = s.lines.length;
+    const lines = s.lines.filter(l => lineKnown(c, s.key, l.id)).map(l => (l.desc ? { id: l.id, text: l.text, desc: l.desc } : { id: l.id, text: l.text }));
+    if (lines.length || sectionAll(c, s.key)) c.seen[s.key] = lines;
+  }
+  c.head = c.identified ? String(head ?? "") : "";
+  return c;
+}
+
+/* The sections as last seen, from the card alone (its creature's sheet is gone): only what the party knew. */
+export function seenSections(c, sections) {
+  return sections.map(s => ({ ...s, lines: (c.seen?.[s.key] ?? []).map(l => ({ ...l, html: l.desc ? `<p>${escText(l.desc)}</p>` : undefined })) }));
+}
+const escText = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+
+/* "What we know": one row per card. A player sees a card once the party knows anything on it (its name
+ * only once identified); `known` and `partial` count sections exactly as the player's card shows them. */
+export function rowsFor(all, isGM, sectionKeys) {
+  return Object.entries(all ?? {}).map(([kind, c]) => {
+    const states = sectionKeys.map(k => partyState(c, k, c.total?.[k] ?? null));
+    const known = states.filter(s => s === "all").length;
+    const partial = states.filter(s => s === "partial").length;
+    if (!isGM && known + partial === 0 && !c.identified) return null;
+    return { kind, name: isGM || c.identified ? c.name : "Unknown creature", img: c.img, known, partial, tried: Object.keys(c.chars ?? {}).length };
+  }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /* ---- the lie (rk-7, rk-11): believable, never contradicting a line the party already knows ---- */
 const COMMON_TYPES = ["fire", "cold", "electricity", "acid", "sonic", "slashing", "piercing", "bludgeoning"];
 /* GM Core's minimum weakness and resistance by level, -1 to 24 (Building Creatures, "Immunities,
@@ -125,17 +188,21 @@ export function lieLines(card, section, facts, rng = Math.random) {
   const present = new Set([...(facts.weaknesses ?? []), ...(facts.resistances ?? []), ...(facts.immunities ?? [])].map(x => x.type));
   /* a type the party knows anything true about (in either section) is never used for a lie */
   const toldOf = type => lineKnown(card, "weaknesses", `w-${type}`) || lineKnown(card, "resistances", `r-${type}`) || lineKnown(card, "resistances", `i-${type}`);
+  /* nor a type another lie on this card already names (active or crossed out): two lies never put
+   * "Weakness: fire" and "Resistance: fire" side by side (RK-1) */
+  const used = new Set(Object.entries(card.lies ?? {}).filter(([k]) => k !== key).flatMap(([, l]) => l?.lines ?? []).map(l => l.type).filter(Boolean));
+  const free = t => !toldOf(t) && !used.has(t);
   if (key === "weaknesses") {
-    const inv = (facts.resistances ?? []).filter(r => r.invertible && !toldOf(r.type));
+    const inv = (facts.resistances ?? []).filter(r => r.invertible && free(r.type));
     const r = pick(inv, rng);
     if (r) fake.push({ text: `Weakness: ${r.typeLabel ?? r.type} ${r.value ?? lieValue(facts.level)}`, type: r.type });
-    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x)), rng); if (t) fake.push({ text: `Weakness: ${t} ${lieValue(facts.level)}`, type: t }); }
+    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x) && free(x)), rng); if (t) fake.push({ text: `Weakness: ${t} ${lieValue(facts.level)}`, type: t }); }
   } else if (key === "resistances") {
-    const inv = (facts.weaknesses ?? []).filter(w => w.invertible && !toldOf(w.type));
+    const inv = (facts.weaknesses ?? []).filter(w => w.invertible && free(w.type));
     const w = pick(inv, rng);
     if (w) fake.push({ text: `Resistance: ${w.typeLabel ?? w.type} ${w.value}`, type: w.type });
-    else if (!unknown.length) { /* nothing hidden: the lie is only what is known */ }
-    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x)), rng); if (t) fake.push({ text: `Resistance: ${t} ${lieValue(facts.level)}`, type: t }); }
+    /* nothing to turn round: a made-up resistance, as for weaknesses (RK-16: "Nothing notable" would be true) */
+    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x) && free(x)), rng); if (t) fake.push({ text: `Resistance: ${t} ${lieValue(facts.level)}`, type: t }); }
   } else {
     for (const l of unknown) {
       const d = l.data ?? {};
@@ -151,19 +218,33 @@ export function lieLines(card, section, facts, rng = Math.random) {
       } else if (key === "senses" && l.id === "perception") {
         fake.push({ text: `Perception ${sign(Number(d.perception) - 3)}` });
       } else if (key === "senses" && l.id === "speed") {
-        fake.push({ text: `Speed ${(d.speeds ?? []).slice(0, 1).join(", ")}` });
+        /* only its first speed; a creature with one speed gets it 10 feet slower (RK-16: else the lie is the truth) */
+        const sp = (d.speeds ?? []).slice(0, 1);
+        if ((d.speeds ?? []).length === 1) sp[0] = String(sp[0]).replace(/(\d+) feet/, (m, n) => `${Math.max(5, Number(n) - 10)} feet`);
+        fake.push({ text: `Speed ${sp.join(", ")}` });
       } else if (key === "skills" && l.id === "skills") {
         fake.push({ text: `Skills: ${(d.skills ?? []).map(s => `${s.label} ${sign(Number(s.mod) - 3)}`).join(", ")}` });
       } else if (key === "identity" && l.id === "traits") {
         /* a false trait that isn't a creature type: the header and the name line show the types */
         const t = pick((facts.falseTraits ?? []).filter(x => !(d.traits ?? []).includes(x)), rng);
-        const words = [d.rarity && d.rarity !== "common" ? d.rarity[0].toUpperCase() + d.rarity.slice(1) : null, ...(d.traits ?? []), t].filter(Boolean);
+        /* every false trait is already real: leave its last trait out instead (RK-16) */
+        const all = [...(d.traits ?? [])];
+        const real = !t && all.length >= 2 ? all.slice(0, -1) : all;
+        const words = [d.rarity && d.rarity !== "common" ? d.rarity[0].toUpperCase() + d.rarity.slice(1) : null, ...real, t].filter(Boolean);
         fake.push({ text: `Traits: ${words.join(", ")}` });
       }
       /* abilities, reactions, spells, languages, lore, about: left out (the lie says there is nothing more) */
     }
   }
   return [...known, ...fake];
+}
+
+/* A "lie" that says exactly what the section truly says (a section the creature has nothing in, or nothing
+ * false left to tell): it is the truth, and is recorded as such (RK-16). */
+export function lieIsTruth(section, lines) {
+  const said = (lines ?? []).map(l => (l.id ? section.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean).sort();
+  const truth = section.lines.map(l => l.text).sort();
+  return said.length === truth.length && said.every((t, i) => t === truth[i]);
 }
 
 /* A lie about weaknesses or resistances that the truth now contradicts (the party has since learned
@@ -176,7 +257,7 @@ export function settleLies(c, now, sections) {
   const out = [];
   for (const k of ["weaknesses", "resistances"]) {
     const lie = activeLie(c, k);
-    if (lie && lie.lines.some(l => l.type && told(l.type))) { lie.wrong = true; lie.wrongAt = now; out.push(k); }
+    if (lie && lie.lines.some(l => l.type && told(l.type))) { lie.wrong = true; out.push(k); }
   }
   return out;
 }
@@ -202,7 +283,7 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
     c.identified = true;
     knowLine(c, "identity", "name");
     c.known[sec] = "all";
-    if (c.lies[sec] && !c.lies[sec].wrong) { c.lies[sec].wrong = true; c.lies[sec].wrongAt = now; }
+    if (c.lies[sec] && !c.lies[sec].wrong) c.lies[sec].wrong = true;
     let bonus = null;
     if (degree === D.CS) { bonus = bonusLine(c, sections, sec); if (bonus) knowLine(c, bonus.sec, bonus.id); }
     settleLies(c, now, sections);
@@ -211,14 +292,20 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
   }
   if (degree === D.F) { ch.failAt = now; return { card: c, outcome: { kind: "nothing", sec, degree } }; }
   /* critical failure */
-  ch.crit = true; ch.critAt = now;
+  ch.crit = true;
   if (!c.identified) { ch.failAt = now; return { card: c, outcome: { kind: "nothing", sec, degree } }; }
   const section = sections.find(s => s.key === sec);
   /* already known (whole, or every line one at a time) or already holding a lie: no new lie */
   const repeat = sectionAll(c, sec) || !!activeLie(c, sec) || (section.lines.length > 0 && section.lines.every(l => lineKnown(c, sec, l.id)));
-  if (!repeat) c.lies[sec] = { lines: lieLines(c, section, facts, rng), by: name, at: now, wrong: false };
+  let truthful = false;
+  if (!repeat) {
+    const lines = lieLines(c, section, facts, rng);
+    /* nothing false to tell: the party is told the truth, and it is recorded as the truth */
+    if (lieIsTruth(section, lines)) { truthful = true; c.known[sec] = "all"; settleLies(c, now, sections); }
+    else c.lies[sec] = { lines, by: name, wrong: false };
+  }
   counted();
-  return { card: c, outcome: { kind: "lie", sec, degree, repeat } };
+  return { card: c, outcome: { kind: "lie", sec, degree, repeat, truthful } };
 }
 
 /* What the player is told (the lie and a locked try read exactly like a success and a failure). */

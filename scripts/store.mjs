@@ -1,11 +1,10 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
-import { ID, SOCKET } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
+import { ID, SOCKET, esc, safeKey } from "./ids.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, migrateCards, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
-import { readFacts } from "./facts.mjs";
+import { readFacts, headOf } from "./facts.mjs";
 
-const esc = s => foundry.utils.escapeHTML(String(s ?? ""));
 const isActiveGM = () => !!game.users.activeGM?.isSelf;
 
 /* ---- what a card is keyed by ---- */
@@ -19,20 +18,29 @@ export function baseActorOf(actor) {
  * and weak share the plain one's ("Elite " and "Weak " are left out of the comparison). The flag
  * `angel-recall-knowledge.kind` overrides both: "own" for its own card, or any other key to share that
  * card (the GM tools set it). */
-const plainName = n => String(n ?? "").trim().toLowerCase().replace(/^(elite|weak)\s+/, "");
+export const plainName = n => String(n ?? "").trim().toLowerCase().replace(/^(elite|weak)\s+/, "");
+/* the entry's name as a whole word or words of the creature's ("Giant Rat A" has "Giant Rat"; "Pirate
+ * Captain" hasn't "Rat") (RK-2) */
+export function namedFor(name, entryName) {
+  const e = plainName(entryName);
+  if (!e) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${e.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(plainName(name));
+}
 export const sourceOf = actor => actor?._stats?.compendiumSource || baseActorOf(actor)?._stats?.compendiumSource || "";
-export function kindOf(actor) {
+export function kindOf(actor, isGM = game.user?.isGM) {
   const base = baseActorOf(actor);
   const flag = actor?.getFlag?.(ID, "kind") || base?.getFlag?.(ID, "kind") || "";
   let src = flag && flag !== "own" ? flag : "";
   if (!flag) {
     const s = sourceOf(actor);
-    const entry = s ? fromUuidSync(s) : null;   /* a compendium index entry carries its name */
-    /* still named for its entry ("Goblin Warrior A", "Elite Goblin Warrior") shares; renamed away ("Lord Vex") doesn't */
-    if (s && (!entry?.name || plainName(base?.name ?? actor?.name).includes(plainName(entry.name)))) src = s;
+    const entry = s ? fromUuidSync(s, { strict: false }) : null;   /* a compendium index entry carries its name */
+    /* still named for its entry ("Goblin Warrior A", "Elite Goblin Warrior") shares; renamed away ("Lord Vex")
+     * doesn't. A page that can't read the entry's name (a player's may lack the compendium's index) never
+     * guesses "shares": it opens the creature's own blank card until the GM's page settles it (RKS-1). */
+    if (s && entry?.name ? namedFor(base?.name ?? actor?.name, entry.name) : s && isGM && !entry) src = s;
   }
   src ||= base?.uuid || actor?.uuid || "";
-  return String(src).replace(/[^A-Za-z0-9_-]/g, "_");
+  return safeKey(src);
 }
 /* The GM's page settles a creature's card once, the first time it is used: the decision is kept as the
  * `kind` flag on its world actor, so a later rename doesn't move it and every page (a player's may lack
@@ -41,8 +49,20 @@ export async function settleKind(actor) {
   const base = baseActorOf(actor);
   const src = sourceOf(actor);
   if (!src || !base || base.pack || !game.actors.has(base.id) || base.getFlag(ID, "kind")) return;
-  const safe = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
-  await base.setFlag(ID, "kind", kindOf(actor) === safe(src) ? src : "own").catch(e => console.warn(`${ID} |`, e));
+  await base.setFlag(ID, "kind", kindOf(actor, true) === safeKey(src) ? src : "own").catch(e => console.warn(`${ID} |`, e));
+}
+/* The active GM's page settles every creature on a scene as it is shown and as tokens are made, so the flag
+ * is there before a player can target one (RKS-1). Only world actors with a compendium source and no flag. */
+export async function settleScene(scene = canvas?.scene) {
+  if (!isActiveGM() || !scene) return;
+  const seen = new Set();
+  for (const t of scene.tokens ?? []) {
+    const a = t.actor;
+    const base = baseActorOf(a);
+    if (a?.type !== "npc" || !base || seen.has(base.id)) continue;
+    seen.add(base.id);
+    await settleKind(a);
+  }
 }
 /* A creature the GM keeps off the cards (disguised, secret): it acts exactly like a non-creature. */
 export const offCards = actor => !!(actor?.getFlag?.(ID, "none") || baseActorOf(actor)?.getFlag?.(ID, "none"));
@@ -96,9 +116,34 @@ export function assuranceTotal(actor, slug) {
   return 10 + prof;
 }
 
-/* ---- Lore rulings the active GM granted (one use each) ---- */
+/* ---- Lore rulings the active GM granted (one use each, good for 10 real minutes: RK-14) ---- */
 const grants = new Map();
-export function grantLore(requestId, info) { grants.set(requestId, { ...info, at: Date.now() }); }
+export const GRANT_MS = 10 * 60 * 1000;
+export function grantLore(requestId, info) {
+  const now = Date.now();
+  for (const [id, g] of grants) if (now - g.at > GRANT_MS) grants.delete(id);
+  grants.set(requestId, { ...info, at: now });
+}
+function takeGrant(requestId) {
+  const g = grants.get(requestId);
+  grants.delete(requestId);
+  return g && Date.now() - g.at <= GRANT_MS ? g : null;
+}
+
+/* Is this creature's elite or weak copy (PF2e's adjustment; elite and weak share the plain one's card)? */
+const adjusted = a => !!(a?.isElite || a?.isWeak || a?.system?.attributes?.adjustment);
+/* Which creature a shared card is drawn from and named after (RK-12): the one it already names while that
+ * one still exists, unless the new one is the plain creature (no elite or weak, named exactly as its
+ * compendium entry) and the old one isn't. The same world actor always updates (the GM renamed it). */
+async function prefer(card, target) {
+  const ref = refOf(target);
+  if (!card.ref || card.ref === ref) return true;
+  const old = await resolveActor(card.ref);
+  if (!old) return true;
+  const entry = fromUuidSync(sourceOf(target), { strict: false });
+  const plain = a => !adjusted(a) && !!entry?.name && plainName(baseActorOf(a)?.name ?? a?.name) === plainName(entry.name);
+  return plain(target) && !plain(old);
+}
 
 /* ---- a try, on the active GM's page ---- */
 export async function handleAttempt(data, user) {
@@ -108,18 +153,18 @@ export async function handleAttempt(data, user) {
   /* a player may ask about a creature they can see (a token not hidden), or one whose card the party already has */
   const tokenDoc = fromUuidSync(data.targetUuid);
   const isToken = tokenDoc?.documentName === "Token";
-  if (!user.isGM && (isToken ? tokenDoc.hidden : !cardOf(kindOf(target)))) return { ok: false, text: "That creature can't be found." };
+  /* ...and a token only on the scene that player is looking at (RKS-3) */
+  if (!user.isGM && (isToken ? tokenDoc.hidden || tokenDoc.parent?.id !== user.viewedScene : !cardOf(kindOf(target, true)))) return { ok: false, text: "That creature can't be found." };
   const img = (isToken ? tokenDoc.texture?.src : null) ?? target.prototypeToken?.texture?.src ?? target.img;
   if (!roller || roller.type !== "character" || !(user.isGM || roller.testUserPermission(user, "OWNER"))) return { ok: false, text: "You don't own that character." };
   const sec = data.section;
   if (!SECTION_KEYS.includes(sec)) return { ok: false, text: "Unknown section." };
   const slug = String(data.statistic ?? "");
   await settleKind(target);
-  const kind = kindOf(target);
+  const kind = kindOf(target, true);
   let loreEase = null;
   if (data.loreRequestId) {
-    const g = grants.get(data.loreRequestId);
-    grants.delete(data.loreRequestId);
+    const g = takeGrant(data.loreRequestId);
     if (!g || g.userId !== user.id || g.actorUuid !== roller.uuid || g.slug !== slug || g.kind !== kind) return { ok: false, text: "The GM's Lore ruling wasn't found; ask again." };
     loreEase = g.ease;
   } else if (!recallSkills(target).includes(slug)) return { ok: false, text: "That skill can't recall this creature." };
@@ -136,15 +181,21 @@ export async function handleAttempt(data, user) {
   if (!Number.isFinite(total)) return { ok: false, text: "No roll." };
   const now = game.time.worldTime;
   const key = charKey(roller);
+  /* the creature is read before the one write queue, without enriching its descriptions (RK-18) */
+  const facts = await readFacts(target, { lore: cardOf(kind)?.lore ?? "", enrich: false });
+  const preferIt = await prefer(cardOf(kind) ?? {}, target);
   const r = await mutate(async all => {
     const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
-    card.name = target.name; card.ref = refOf(target); card.src = sourceOf(target) || card.src || ""; if (isToken && img) card.img = img;
+    if (preferIt) { card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img; }
+    card.src = sourceOf(target) || card.src || "";
     const st = charState(card, key, now);
     const dc = dcFor(base, st.step);
     const degree = degreeOf(total, dc, nat);
-    const facts = await readFacts(target, { lore: card.lore });
-    const sections = buildSections(facts);
-    const res = applyAttempt(card, sections, facts, { key, name: roller.name, sec: sec, degree, now });
+    /* the Lore may have changed while the creature was read */
+    const f = (card.lore ?? "") === facts.lore.join("\n") ? facts : { ...facts, lore: String(card.lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean) };
+    const sections = buildSections(f);
+    const res = applyAttempt(card, sections, f, { key, name: roller.name, sec: sec, degree, now });
+    if (res.card !== card) recordSeen(res.card, sections, headOf(f));
     all[kind] = res.card;
     if (res.outcome.kind === "rest" || res.outcome.kind === "exhausted") return { write: false, res, dc, degree, st, card: res.card, sections };
     return { res, dc, degree, st, card: res.card, sections };
@@ -165,7 +216,7 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
     flags,
   });
   const stat = roller.skills?.[slug]?.label ?? slug;
-  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: o.repeat ? `a critical failure on ${sectionName(o.sec)}, which the party already knows or already holds a lie about: nothing changed (shown to the party like a success)` : `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
+  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: o.repeat ? `a critical failure on ${sectionName(o.sec)}, which the party already knows or already holds a lie about: nothing changed (shown to the party like a success)` : o.truthful ? `a critical failure on ${sectionName(o.sec)}, but there was nothing false to say: the party was told the truth (shown like a success); critical-failure lock until you Unlock` : `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
   const lie = o.kind === "lie" && !o.repeat ? card.lies?.[o.sec] : null;
   const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable" : "";
   await ChatMessage.implementation.create({
@@ -180,32 +231,54 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
 }
 
 /* ---- GM edits (rk-7 clear a lie, rk-8 the Lore section, rk-11 Unlock) ---- */
-export async function handleEdit({ op, kind, key, sec, text }) {
-  return mutate(async all => {
-    /* the party rests 10 minutes: every rest ends and every DC is back to normal, on every card (locks stay) */
-    if (op === "restAll") {
+/* The creature a card is drawn from: the actor named in the edit (the window's), else its world actor,
+ * else its compendium entry when the card is that entry's own (a shared card). */
+async function cardActor(card, kind, targetUuid) {
+  const t = targetUuid ? await resolveActor(targetUuid) : null;
+  if (t) return t;
+  const r = card?.ref ? await resolveActor(card.ref) : null;
+  if (r) return r;
+  return card?.src && safeKey(card.src) === kind ? resolveActor(card.src) : null;
+}
+
+/* `targetUuid` and `img` (from the window) let an edit on a creature with no card yet make the card in the
+ * same write (RK-13); Forget never makes one. */
+export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) {
+  if (op === "restAll") {
+    return mutate(async all => {
+      /* the party rests 10 minutes: every rest ends and every DC is back to normal, on every card (locks stay) */
       for (const c of Object.values(all)) for (const ch of Object.values(c.chars ?? {})) { delete ch.failAt; delete ch.tries; delete ch.lastAt; }
       return { ok: true };
-    }
-    const card = all[kind];
-    if (!card) return { write: false, ok: false };
+    });
+  }
+  if (op === "forget") return mutate(async all => (all[kind] ? (delete all[kind], { ok: true }) : { write: false, ok: false, text: "That card was already forgotten." }));
+  if (!["unlock", "endRest", "resetTries", "clearLie", "show", "showAll", "hide", "setLore"].includes(op)) return { ok: false, text: "Unknown edit." };
+  /* the creature is read once, outside the write queue (RK-18) */
+  const actor = await cardActor(cardOf(kind), kind, targetUuid);
+  if (!cardOf(kind) && !actor) return { ok: false, text: "That creature's card can't be found." };
+  if (actor && !cardOf(kind)) await settleKind(actor);
+  const lore = op === "setLore" ? String(text ?? "").slice(0, 8000) : cardOf(kind)?.lore ?? "";
+  const facts = actor ? await readFacts(actor, { lore, enrich: false }) : null;
+  return mutate(async all => {
+    if (!all[kind] && !actor) return { write: false, ok: false, text: "That creature's card can't be found." };
+    const card = (all[kind] ??= { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) });
     const ch = key ? card.chars?.[key] : null;
-    if (op === "unlock" && ch) { delete ch.crit; delete ch.critAt; delete ch.failAt; }
+    if (op === "unlock" && ch) { delete ch.crit; delete ch.failAt; }
     else if (op === "endRest" && ch) delete ch.failAt;
     else if (op === "resetTries" && ch) { delete ch.tries; delete ch.lastAt; }
     /* clearing a lie crosses it out for the party ("turned out wrong"); a crossed-out one can then be removed */
-    else if (op === "clearLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) { if (card.lies[sec].wrong) delete card.lies[sec]; else { card.lies[sec].wrong = true; card.lies[sec].wrongAt = game.time.worldTime; } }
-    else if (op === "show" && SECTION_KEYS.includes(sec)) {
-      card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true;
-      const actor = (card.ref ? await resolveActor(card.ref) : null) ?? (card.src ? await resolveActor(card.src) : null);
-      if (actor) settleLies(card, game.time.worldTime, buildSections(await readFacts(actor, { lore: card.lore })));
-    }
+    else if (op === "clearLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) { if (card.lies[sec].wrong) delete card.lies[sec]; else card.lies[sec].wrong = true; }
+    else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; }
     /* a creature the party already knows well: every section at once */
     else if (op === "showAll") { for (const k of SECTION_KEYS) { card.known[k] = "all"; if (card.lies?.[k]) card.lies[k].wrong = true; } card.identified = true; }
     else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; if (sec === "identity") card.identified = false; }
-    else if (op === "setLore") card.lore = String(text ?? "").slice(0, 8000);
-    else if (op === "forget") delete all[kind];
-    else return { write: false, ok: false };
+    else if (op === "setLore") card.lore = lore;
+    else if (["unlock", "endRest", "resetTries", "clearLie", "show", "hide"].includes(op)) { /* nothing to change (already so): still a fine answer */ }
+    if (facts) {
+      const sections = buildSections(facts);
+      if (op === "show" || op === "showAll") settleLies(card, game.time.worldTime, sections);
+      recordSeen(card, sections, headOf(facts));
+    }
     return { ok: true };
   });
 }
@@ -213,10 +286,34 @@ export async function handleEdit({ op, kind, key, sec, text }) {
 /* A card for a creature nobody has tried yet (the GM's Lore can be written before the fight). */
 export async function ensureCard(target, img) {
   await settleKind(target);
-  const kind = kindOf(target);
+  const kind = kindOf(target, true);
   if (cardOf(kind)) return kind;
   await mutate(async all => { all[kind] ??= { ...newCard({ name: target.name, img: img ?? target.img, ref: refOf(target) }), src: sourceOf(target) }; });
   return kind;
+}
+
+/* A creature's world actor deleted: a card that is drawn from it moves to another world actor of the same
+ * kind, else keeps its compendium entry and what the party learned (RK-3). Active GM's page only. */
+export async function onActorDeleted(actor) {
+  if (!isActiveGM() || !actor) return;
+  const uuid = actor.uuid;
+  const hit = Object.entries(cards()).filter(([, c]) => c?.ref === uuid);
+  if (!hit.length) return;
+  await mutate(async all => {
+    for (const [kind] of hit) {
+      const c = all[kind];
+      if (!c) continue;
+      const other = game.actors.find(a => a.id !== actor.id && a.type === "npc" && kindOf(a, true) === kind);
+      c.ref = other?.uuid ?? "";
+    }
+  });
+}
+
+/* Old cards keep working (`v`, RK "Holding up through updates"): once, on the active GM's page. */
+export async function migrate() {
+  if (!isActiveGM()) return;
+  const all = foundry.utils.deepClone(cards());
+  if (migrateCards(all)) await mutate(async a => { migrateCards(a); });
 }
 
 /* ---- the socket ---- */
@@ -244,7 +341,8 @@ export const onSocket = (type, fn) => { handlers.set(type, fn); };
 
 export function registerSocket() {
   game.socket.on(SOCKET, async (msg, senderId) => {
-    if (msg?.type === "reply") { if (msg.userId === game.user.id) waiting.get(msg.requestId)?.(msg.result); waiting.delete(msg.requestId); return; }
+    /* a reply counts only from the active GM's page (RKS-4) */
+    if (msg?.type === "reply") { if (msg.userId === game.user.id && senderId === game.users.activeGM?.id && waiting.has(msg.requestId)) { waiting.get(msg.requestId)(msg.result); waiting.delete(msg.requestId); } return; }
     if (handlers.has(msg?.type)) { handlers.get(msg.type)(msg, senderId); return; }
     if (!isActiveGM()) return;
     const user = game.users.get(senderId);
