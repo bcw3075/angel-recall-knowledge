@@ -54,8 +54,9 @@ export async function settleKind(actor, { auto = false, redo = false, fresh = fa
   const src = sourceOf(actor);
   if (!src || !base || base.pack || !game.actors.has(base.id)) return;
   const flag = base.getFlag(ID, "kind");
-  /* `fresh`: a copy's shared flag came from the creature it was copied from; only a GM's "own" carries over */
-  const firm = flag && !base.getFlag(ID, "kindAuto") && !(fresh && flag !== "own");
+  /* `fresh`: a copy's flag came from the creature it was copied from; a GM's own choice (`kindBy`, or "own")
+   * carries over, a share settled by first use is worked out again from the copy's own name */
+  const firm = flag && !base.getFlag(ID, "kindAuto") && !(fresh && flag !== "own" && base.getFlag(ID, "kindBy") !== "gm");
   if (flag && (firm || (auto && !redo))) return;
   const kind = kindOf(actor, true, { ignoreFlag: true }) === safeKey(src) ? src : "own";
   if (flag === kind && !!base.getFlag(ID, "kindAuto") === auto) return;

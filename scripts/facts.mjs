@@ -76,8 +76,8 @@ const ordinal = n => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2
  * - a condition (frightened, off-guard, sickened: a modifier whose slug is a condition, read live 2026-12-05);
  * - a modifier from an effect on the creature (a raised shield, cover, a spell's effect): its `source` names
  *   an effect or condition item, or its slug or label is that item's (PF2e names a rule's modifier after its
- *   item). `source` was null on every modifier read live 2026-12-18 (armour's included), so a modifier with
- *   no way to tell is kept: its own abilities' bonuses and elite and weak always stay in. */
+ *   item). A base modifier's `source` is null; an effect rule's is the effect item's uuid (both read live
+ *   2026-12-18). A modifier with no way to tell is kept: its own abilities' bonuses and elite and weak always stay in. */
 export function tempPart(stat, actor) {
   const effects = (actor?.items?.filter?.(i => i.type === "effect" || i.type === "condition") ?? []);
   /* a rule's modifier is labelled with the short name ("Heroism" from "Spell Effect: Heroism"); its source, a uuid

@@ -380,6 +380,10 @@ t("review 2, N1 and N2: the GM's card choice is firm at once; a copy of a used c
   await c.update({ "flags.angel-recall-knowledge.kind": SRC, "flags.angel-recall-knowledge.kindAuto": false });
   await settleKind(c, { auto: true, redo: true, fresh: true });
   assert.equal(kindOf(c, false), "Actor_gw6");
+  const sh = goblin("gw8", "Raider Chief");                /* a copy of one the GM shared keeps the share (round 3, R3-1) */
+  await sh.update({ "flags.angel-recall-knowledge.kind": SRC, "flags.angel-recall-knowledge.kindAuto": false, "flags.angel-recall-knowledge.kindBy": "gm" });
+  await settleKind(sh, { auto: true, redo: true, fresh: true });
+  assert.equal(kindOf(sh, false), KEY);
   const o = goblin("gw7", "Goblin Warrior");              /* a copy of one the GM gave its own card keeps it */
   await o.update({ "flags.angel-recall-knowledge.kind": "own", "flags.angel-recall-knowledge.kindAuto": false });
   await settleKind(o, { auto: true, redo: true, fresh: true });
@@ -405,7 +409,7 @@ t("review 1, finding 3: old cards are read once and keep their words; a known se
   assert.match(JSON.stringify(v), /words weren't kept/);
   /* a deleted creature leaves its words on the card */
   resetSettings({ [KEY]: { ...newCard({ name: "Goblin Warrior", ref: g.uuid }), src: SRC, known: { defences: "all" } } });
-  actors.delete("gw3"); actors.delete("gw2");
+  for (const id of ["gw2", "gw3", "gw8"]) actors.delete(id);
   await onActorDeleted(g);
   assert.equal(cards()[KEY].ref, "", "no other goblin in the world"); assert.equal(cards()[KEY].seen.defences.length, 2);
 });

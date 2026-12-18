@@ -371,7 +371,8 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     if (!base?.setFlag) return;
     try {
       /* the GM's own choice is firm at once: a later first use must not settle it again (review round 2, N1) */
-      await base.update({ [`flags.${ID}.kind`]: how === "own" ? "own" : sourceOf(this.actor), [`flags.${ID}.kindAuto`]: false });
+      /* `kindBy`: the GM chose it, so a copy keeps the choice too (review round 3, R3-1) */
+      await base.update({ [`flags.${ID}.kind`]: how === "own" ? "own" : sourceOf(this.actor), [`flags.${ID}.kindAuto`]: false, [`flags.${ID}.kindBy`]: "gm" });
     } catch (e) { console.error(`${ID} |`, e); ui.notifications.error("That change failed (the console says why)."); return; }
     const { token, actor } = this;
     await this.close();
