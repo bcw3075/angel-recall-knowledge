@@ -279,6 +279,11 @@ t("RK-9: steady numbers leave out what is happening to it now", () => {
     { slug: "aura", type: "status", modifier: 1, source: null }, { slug: "base", type: "untyped", modifier: 8, source: null },
   ] };
   assert.equal(tempPart(stat, a), -2, "frightened -2, shield +2 (by slug), the spell's -1 (by label) and -1 (by source) out; its own aura and the base stay");
+  /* the shape PF2e 8.7.2 gives (read live 2026-12-18): a compendium uuid ending in the effect's id, the short label */
+  const live = [{ id: "l9HR", type: "effect", slug: "spell-effect-heroism", name: "Spell Effect: Heroism" }];
+  const b = { items: { get: id => live.find(i => i.id === id), filter: f => live.filter(f) } };
+  assert.equal(tempPart({ modifiers: [{ slug: "heroism", label: "Heroism", type: "status", modifier: 1, source: "Compendium.pf2e.pathfinder-monster-core.Actor.f.Item.l9HR" }] }, b), 1);
+  assert.equal(tempPart({ modifiers: [{ slug: "heroism", label: "Heroism", type: "status", modifier: 1, source: null }] }, b), 1, "by the short name when there is no source");
 });
 t("RK-15: a clock set back counts as no time gone by", () => {
   const c = A(newCard({}), { sec: "weaknesses", degree: D.F, now: 1000 }).card;
@@ -311,6 +316,10 @@ t("RK-17: an innate spell's uses a day", async () => {
 t("RK-20 and RKS-5: text is parsed, the GM's secrets left out, and cut at a sentence", () => {
   assert.equal(plain('<p>Seen <b>here</b>.</p><section class="secret"><p>GM only</p></section>'), "Seen here .");
   assert.equal(unlink("Uses @UUID[Compendium.x.Item.y]{Grab} and @Check[fortitude|dc:20]."), "Uses Grab and DC 20 Fortitude.");
+  /* review round 2, N3: PF2e's bare `basic`, damage categories, `type:` checks, formula DCs, an unclosed link */
+  assert.equal(unlink("@Check[reflex|dc:24|basic] and @Damage[2d6[persistent,fire],1d4[cold]]"), "DC 24 Reflex (basic) and 2d6 persistent fire plus 1d4 cold");
+  assert.equal(unlink("@Check[type:fortitude|dc:20] or @Check[will|dc:resolve(@actor.level)]"), "DC 20 Fortitude or Will");
+  assert.equal(unlink("broken @Damage[2d6"), "broken @Damage[2d6");
   assert.equal(unlink("takes @Damage[2d6[fire]] damage (@Check[reflex|dc:24|basic:true] save) in a @Template[cone|distance:30]; @UUID[Compendium.a.b] [[/r 1d4 #x]]"), "takes 2d6 fire damage (DC 24 Reflex (basic) save) in a 30-foot cone; 1d4");
   const long = `${"A sentence here. ".repeat(40)}`;
   const cut = cutText(long, 600);
@@ -360,6 +369,22 @@ t("review 1, finding 1: a placed creature renamed before its card is used gets i
   h.name = "Captain Hook"; await settleKind(h, { auto: true, redo: true });
   assert.equal(kindOf(h, false), KEY, "a rename after first use doesn't move it");
 });
+t("review 2, N1 and N2: the GM's card choice is firm at once; a copy of a used creature settles from its own name", async () => {
+  uuids.set(SRC, { name: "Goblin Warrior" });
+  const g = goblin("gw5", "Goblin Warrior Chief");
+  await settleKind(g, { auto: true });
+  await g.update({ "flags.angel-recall-knowledge.kind": "own", "flags.angel-recall-knowledge.kindAuto": false });   /* what "Give it its own card" writes */
+  await settleKind(g);                                    /* its first try */
+  assert.equal(kindOf(g, false), "Actor_gw5");
+  const c = goblin("gw6", "Chief Grok");                  /* a copy of a used goblin, renamed */
+  await c.update({ "flags.angel-recall-knowledge.kind": SRC, "flags.angel-recall-knowledge.kindAuto": false });
+  await settleKind(c, { auto: true, redo: true, fresh: true });
+  assert.equal(kindOf(c, false), "Actor_gw6");
+  const o = goblin("gw7", "Goblin Warrior");              /* a copy of one the GM gave its own card keeps it */
+  await o.update({ "flags.angel-recall-knowledge.kind": "own", "flags.angel-recall-knowledge.kindAuto": false });
+  await settleKind(o, { auto: true, redo: true, fresh: true });
+  assert.equal(kindOf(o, false), "Actor_gw7");
+});
 t("review 1, finding 2: Show is refused when the creature's sheet can't be read", async () => {
   resetSettings({ K: { ...newCard({ name: "Gone", ref: "Actor.gone" }), src: "" } });
   const r = await handleEdit({ op: "show", kind: "K", sec: "weaknesses" });
@@ -374,6 +399,10 @@ t("review 1, finding 3: old cards are read once and keep their words; a known se
   assert.equal(c.v, CARD_VERSION); assert.equal(c.seen.defences.length, 2); assert.deepEqual(c.seen.weaknesses, []);
   const old = { known: { defences: "all" }, seen: {} };
   assert.equal(seenSections(old, S).find(s => s.key === "defences").lines[0].id, "not-kept");
+  /* learned line by line: the placeholder still shows on the player's card (review round 2, N5) */
+  const byLine = { known: { defences: ["ac"] }, seen: {} };
+  const v = sectionView(byLine, seenSections(byLine, S).find(s => s.key === "defences"));
+  assert.match(JSON.stringify(v), /words weren't kept/);
   /* a deleted creature leaves its words on the card */
   resetSettings({ [KEY]: { ...newCard({ name: "Goblin Warrior", ref: g.uuid }), src: SRC, known: { defences: "all" } } });
   actors.delete("gw3"); actors.delete("gw2");

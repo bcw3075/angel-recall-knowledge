@@ -49,12 +49,14 @@ export function kindOf(actor, isGM = game.user?.isGM, { ignoreFlag = false } = {
  * the flag `kindAuto` marks it), so a player's page never has to guess (RKS-1). That answer follows the
  * creature's name until the card is first used: a rename or a copy settles it again (`redo`), so a boss
  * renamed after it was placed still gets its own card (the 0.2.0 review's finding 1). */
-export async function settleKind(actor, { auto = false, redo = false } = {}) {
+export async function settleKind(actor, { auto = false, redo = false, fresh = false } = {}) {
   const base = baseActorOf(actor);
   const src = sourceOf(actor);
   if (!src || !base || base.pack || !game.actors.has(base.id)) return;
   const flag = base.getFlag(ID, "kind");
-  if (flag && (!base.getFlag(ID, "kindAuto") || (auto && !redo))) return;
+  /* `fresh`: a copy's shared flag came from the creature it was copied from; only a GM's "own" carries over */
+  const firm = flag && !base.getFlag(ID, "kindAuto") && !(fresh && flag !== "own");
+  if (flag && (firm || (auto && !redo))) return;
   const kind = kindOf(actor, true, { ignoreFlag: true }) === safeKey(src) ? src : "own";
   if (flag === kind && !!base.getFlag(ID, "kindAuto") === auto) return;
   await base.update({ [`flags.${ID}.kind`]: kind, [`flags.${ID}.kindAuto`]: auto }).catch(e => console.warn(`${ID} |`, e));

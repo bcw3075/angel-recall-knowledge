@@ -27,8 +27,11 @@ export function refreshCards({ clock = false } = {}) {
 /* The creature behind an open window changed (its sheet, its items, its flags) or was deleted: read it
  * again; a creature the GM now keeps off the cards closes on players' pages (RK-10). */
 const sameCreature = (a, b) => !!a && !!b && (a === b || (baseActorOf(a)?.id && baseActorOf(a)?.id === baseActorOf(b)?.id) || a.uuid === b.uuid);
+let listTimer = null;
 export function onActorChanged(actor, { deleted = false } = {}) {
-  refreshList();   /* a creature kept off the cards leaves a player's open list too (the 0.2.0 review's finding 12) */
+  /* a creature kept off the cards leaves a player's open list too (the 0.2.0 review's finding 12); a burst redraws once */
+  clearTimeout(listTimer);
+  listTimer = setTimeout(refreshList, 300);
   for (const app of apps.values()) {
     if (!sameCreature(app.actor, actor)) continue;
     app.facts = null;
@@ -367,8 +370,8 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const base = baseActorOf(this.actor);
     if (!base?.setFlag) return;
     try {
-      if (how === "own") await base.setFlag(ID, "kind", "own");
-      else await base.setFlag(ID, "kind", sourceOf(this.actor));
+      /* the GM's own choice is firm at once: a later first use must not settle it again (review round 2, N1) */
+      await base.update({ [`flags.${ID}.kind`]: how === "own" ? "own" : sourceOf(this.actor), [`flags.${ID}.kindAuto`]: false });
     } catch (e) { console.error(`${ID} |`, e); ui.notifications.error("That change failed (the console says why)."); return; }
     const { token, actor } = this;
     await this.close();

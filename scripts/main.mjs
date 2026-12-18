@@ -60,7 +60,8 @@ Hooks.on("updateActor", (actor, change) => {
   /* a creature renamed before its card was first used is settled again (RKS-1, the 0.2.0 review's finding 1) */
   if (change?.name !== undefined && game.users.activeGM?.isSelf) settleKind(actor, { auto: true, redo: true }).catch(e => console.error(`${ID} |`, e));
 });
-Hooks.on("createActor", actor => { if (game.users.activeGM?.isSelf && actor.type === "npc") settleKind(actor, { auto: true, redo: true }).catch(e => console.error(`${ID} |`, e)); });
+/* a new actor (a copy, an import) has never been used itself: a copied shared choice settles again from its own name (review round 2, N2) */
+Hooks.on("createActor", actor => { if (game.users.activeGM?.isSelf && actor.type === "npc") settleKind(actor, { auto: true, redo: true, fresh: true }).catch(e => console.error(`${ID} |`, e)); });
 Hooks.on("deleteActor", actor => { onActorChanged(actor, { deleted: true }); onActorDeleted(actor).catch(e => console.error(`${ID} |`, e)); });
 for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, item => { if (item.parent?.documentName === "Actor") onActorChanged(item.parent); });
 

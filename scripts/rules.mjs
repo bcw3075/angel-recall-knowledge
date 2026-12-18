@@ -157,7 +157,9 @@ export function seenSections(c, sections) {
   return sections.map(s => {
     const kept = c.seen?.[s.key];
     /* known, but learned before 0.2.0 and never read since: say so rather than "Nothing notable" */
-    if (kept === undefined && (c.known?.[s.key] === "all" || c.known?.[s.key]?.length)) return { ...s, lines: [{ id: "not-kept", text: "The party learned this, but its words weren't kept." }] };
+    /* the placeholder takes a known line's id, so a section learned line by line still shows it (review round 2, N5) */
+    const k = c.known?.[s.key];
+    if (kept === undefined && (k === "all" || k?.length)) return { ...s, lines: [{ id: k === "all" ? "not-kept" : k[0], text: "The party learned this, but its words weren't kept." }] };
     return { ...s, lines: (kept ?? []).map(l => ({ ...l, html: l.desc ? `<p>${escText(l.desc)}</p>` : undefined })) };
   });
 }
