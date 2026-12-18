@@ -1,7 +1,7 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, migrateCards, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, migrateCards, CARD_VERSION, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 
@@ -27,9 +27,9 @@ export function namedFor(name, entryName) {
   return new RegExp(`(^|[^\\p{L}\\p{N}])${e.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(plainName(name));
 }
 export const sourceOf = actor => actor?._stats?.compendiumSource || baseActorOf(actor)?._stats?.compendiumSource || "";
-export function kindOf(actor, isGM = game.user?.isGM) {
+export function kindOf(actor, isGM = game.user?.isGM, { ignoreFlag = false } = {}) {
   const base = baseActorOf(actor);
-  const flag = actor?.getFlag?.(ID, "kind") || base?.getFlag?.(ID, "kind") || "";
+  const flag = ignoreFlag ? "" : actor?.getFlag?.(ID, "kind") || base?.getFlag?.(ID, "kind") || "";
   let src = flag && flag !== "own" ? flag : "";
   if (!flag) {
     const s = sourceOf(actor);
@@ -42,14 +42,22 @@ export function kindOf(actor, isGM = game.user?.isGM) {
   src ||= base?.uuid || actor?.uuid || "";
   return safeKey(src);
 }
-/* The GM's page settles a creature's card once, the first time it is used: the decision is kept as the
+/* The GM's page settles a creature's card for good the first time it is used: the decision is kept as the
  * `kind` flag on its world actor, so a later rename doesn't move it and every page (a player's may lack
- * the compendium's index) reads the same card. */
-export async function settleKind(actor) {
+ * the compendium's index) reads the same card.
+ * Before that, the active GM's page settles it for the time being (`auto`: a token made, a scene shown;
+ * the flag `kindAuto` marks it), so a player's page never has to guess (RKS-1). That answer follows the
+ * creature's name until the card is first used: a rename or a copy settles it again (`redo`), so a boss
+ * renamed after it was placed still gets its own card (the 0.2.0 review's finding 1). */
+export async function settleKind(actor, { auto = false, redo = false } = {}) {
   const base = baseActorOf(actor);
   const src = sourceOf(actor);
-  if (!src || !base || base.pack || !game.actors.has(base.id) || base.getFlag(ID, "kind")) return;
-  await base.setFlag(ID, "kind", kindOf(actor, true) === safeKey(src) ? src : "own").catch(e => console.warn(`${ID} |`, e));
+  if (!src || !base || base.pack || !game.actors.has(base.id)) return;
+  const flag = base.getFlag(ID, "kind");
+  if (flag && (!base.getFlag(ID, "kindAuto") || (auto && !redo))) return;
+  const kind = kindOf(actor, true, { ignoreFlag: true }) === safeKey(src) ? src : "own";
+  if (flag === kind && !!base.getFlag(ID, "kindAuto") === auto) return;
+  await base.update({ [`flags.${ID}.kind`]: kind, [`flags.${ID}.kindAuto`]: auto }).catch(e => console.warn(`${ID} |`, e));
 }
 /* The active GM's page settles every creature on a scene as it is shown and as tokens are made, so the flag
  * is there before a player can target one (RKS-1). Only world actors with a compendium source and no flag. */
@@ -61,8 +69,19 @@ export async function settleScene(scene = canvas?.scene) {
     const base = baseActorOf(a);
     if (a?.type !== "npc" || !base || seen.has(base.id)) continue;
     seen.add(base.id);
-    await settleKind(a);
+    await settleKind(a, { auto: true });
   }
+}
+
+/* Who may ask about a creature (a try or a Lore question): a GM always; a player only about a creature that
+ * has a card for them (not kept off the cards), and a token that isn't hidden and is on the scene they are
+ * looking at, or a creature whose card the party already has (RKS-3, RKS-6). */
+export function mayAsk(target, targetUuid, user) {
+  if (!target || !isCardable(target, user)) return false;
+  if (user.isGM) return true;
+  const tokenDoc = fromUuidSync(targetUuid, { strict: false });
+  if (tokenDoc?.documentName === "Token") return !tokenDoc.hidden && tokenDoc.parent?.id === user.viewedScene;
+  return !!cardOf(kindOf(target, true));
 }
 /* A creature the GM keeps off the cards (disguised, secret): it acts exactly like a non-creature. */
 export const offCards = actor => !!(actor?.getFlag?.(ID, "none") || baseActorOf(actor)?.getFlag?.(ID, "none"));
@@ -134,15 +153,16 @@ function takeGrant(requestId) {
 const adjusted = a => !!(a?.isElite || a?.isWeak || a?.system?.attributes?.adjustment);
 /* Which creature a shared card is drawn from and named after (RK-12): the one it already names while that
  * one still exists, unless the new one is the plain creature (no elite or weak, named exactly as its
- * compendium entry) and the old one isn't. The same world actor always updates (the GM renamed it). */
+ * compendium entry) and the old one isn't. The same world actor always updates (the GM renamed it).
+ * Answers { take, old }: `old` is the creature the card stays with when `take` is false. */
 async function prefer(card, target) {
   const ref = refOf(target);
-  if (!card.ref || card.ref === ref) return true;
+  if (!card.ref || card.ref === ref) return { take: true };
   const old = await resolveActor(card.ref);
-  if (!old) return true;
+  if (!old) return { take: true };
   const entry = fromUuidSync(sourceOf(target), { strict: false });
   const plain = a => !adjusted(a) && !!entry?.name && plainName(baseActorOf(a)?.name ?? a?.name) === plainName(entry.name);
-  return plain(target) && !plain(old);
+  return plain(target) && !plain(old) ? { take: true } : { take: false, old };
 }
 
 /* ---- a try, on the active GM's page ---- */
@@ -151,10 +171,10 @@ export async function handleAttempt(data, user) {
   const roller = await resolveActor(data?.actorUuid);
   if (!target || !isCardable(target, user)) return { ok: false, text: "That creature can't be found." };
   /* a player may ask about a creature they can see (a token not hidden), or one whose card the party already has */
-  const tokenDoc = fromUuidSync(data.targetUuid);
+  const tokenDoc = fromUuidSync(data.targetUuid, { strict: false });
   const isToken = tokenDoc?.documentName === "Token";
   /* ...and a token only on the scene that player is looking at (RKS-3) */
-  if (!user.isGM && (isToken ? tokenDoc.hidden || tokenDoc.parent?.id !== user.viewedScene : !cardOf(kindOf(target, true)))) return { ok: false, text: "That creature can't be found." };
+  if (!mayAsk(target, data.targetUuid, user)) return { ok: false, text: "That creature can't be found." };
   const img = (isToken ? tokenDoc.texture?.src : null) ?? target.prototypeToken?.texture?.src ?? target.img;
   if (!roller || roller.type !== "character" || !(user.isGM || roller.testUserPermission(user, "OWNER"))) return { ok: false, text: "You don't own that character." };
   const sec = data.section;
@@ -183,7 +203,10 @@ export async function handleAttempt(data, user) {
   const key = charKey(roller);
   /* the creature is read before the one write queue, without enriching its descriptions (RK-18) */
   const facts = await readFacts(target, { lore: cardOf(kind)?.lore ?? "", enrich: false });
-  const preferIt = await prefer(cardOf(kind) ?? {}, target);
+  const pick = await prefer(cardOf(kind) ?? {}, target);
+  const preferIt = pick.take;
+  /* the words kept on the card come from the creature it is named after (the 0.2.0 review's finding 7) */
+  const seenFacts = preferIt ? facts : await readFacts(pick.old, { lore: cardOf(kind)?.lore ?? "", enrich: false });
   const r = await mutate(async all => {
     const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
     if (preferIt) { card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img; }
@@ -195,7 +218,10 @@ export async function handleAttempt(data, user) {
     const f = (card.lore ?? "") === facts.lore.join("\n") ? facts : { ...facts, lore: String(card.lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean) };
     const sections = buildSections(f);
     const res = applyAttempt(card, sections, f, { key, name: roller.name, sec: sec, degree, now });
-    if (res.card !== card) recordSeen(res.card, sections, headOf(f));
+    if (res.card !== card) {
+      const sf = seenFacts === facts ? f : { ...seenFacts, lore: f.lore };
+      recordSeen(res.card, sf === f ? sections : buildSections(sf), headOf(sf));
+    }
     all[kind] = res.card;
     if (res.outcome.kind === "rest" || res.outcome.kind === "exhausted") return { write: false, res, dc, degree, st, card: res.card, sections };
     return { res, dc, degree, st, card: res.card, sections };
@@ -256,7 +282,9 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   /* the creature is read once, outside the write queue (RK-18) */
   const actor = await cardActor(cardOf(kind), kind, targetUuid);
   if (!cardOf(kind) && !actor) return { ok: false, text: "That creature's card can't be found." };
-  if (actor && !cardOf(kind)) await settleKind(actor);
+  /* Show needs the creature's words to show (the 0.2.0 review's finding 2) */
+  if ((op === "show" || op === "showAll") && !actor) return { ok: false, text: "This creature's sheet can't be read here, so there is nothing to show." };
+  if (actor) await settleKind(actor);
   const lore = op === "setLore" ? String(text ?? "").slice(0, 8000) : cardOf(kind)?.lore ?? "";
   const facts = actor ? await readFacts(actor, { lore, enrich: false }) : null;
   return mutate(async all => {
@@ -283,15 +311,6 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   });
 }
 
-/* A card for a creature nobody has tried yet (the GM's Lore can be written before the fight). */
-export async function ensureCard(target, img) {
-  await settleKind(target);
-  const kind = kindOf(target, true);
-  if (cardOf(kind)) return kind;
-  await mutate(async all => { all[kind] ??= { ...newCard({ name: target.name, img: img ?? target.img, ref: refOf(target) }), src: sourceOf(target) }; });
-  return kind;
-}
-
 /* A creature's world actor deleted: a card that is drawn from it moves to another world actor of the same
  * kind, else keeps its compendium entry and what the party learned (RK-3). Active GM's page only. */
 export async function onActorDeleted(actor) {
@@ -299,21 +318,37 @@ export async function onActorDeleted(actor) {
   const uuid = actor.uuid;
   const hit = Object.entries(cards()).filter(([, c]) => c?.ref === uuid);
   if (!hit.length) return;
+  /* the words are kept from the creature as it leaves (the 0.2.0 review's finding 3) */
+  const read = {};
+  for (const [kind, c] of hit) read[kind] = await readFacts(actor, { lore: c.lore ?? "", enrich: false }).catch(() => null);
   await mutate(async all => {
     for (const [kind] of hit) {
       const c = all[kind];
       if (!c) continue;
+      const f = read[kind];
+      if (f) recordSeen(c, buildSections(f), headOf(f));
       const other = game.actors.find(a => a.id !== actor.id && a.type === "npc" && kindOf(a, true) === kind);
       c.ref = other?.uuid ?? "";
     }
   });
 }
 
-/* Old cards keep working (`v`, RK "Holding up through updates"): once, on the active GM's page. */
+/* Old cards keep working (`v`, RK "Holding up through updates"): once, on the active GM's page. Each old
+ * card's creature is read, when it still can be, so the card keeps the party's knowledge in words from now
+ * on (the 0.2.0 review's finding 3). */
 export async function migrate() {
   if (!isActiveGM()) return;
-  const all = foundry.utils.deepClone(cards());
-  if (migrateCards(all)) await mutate(async a => { migrateCards(a); });
+  const old = Object.entries(cards()).filter(([, c]) => c && (c.v ?? 1) < CARD_VERSION);
+  if (!old.length) return;
+  const read = {};
+  for (const [kind, c] of old) {
+    const a = await cardActor(c, kind).catch(() => null);
+    if (a) read[kind] = await readFacts(a, { lore: c.lore ?? "", enrich: false }).catch(() => null);
+  }
+  await mutate(async all => {
+    migrateCards(all);
+    for (const [kind, f] of Object.entries(read)) if (all[kind] && f) recordSeen(all[kind], buildSections(f), headOf(f));
+  });
 }
 
 /* ---- the socket ---- */
@@ -332,7 +367,6 @@ export function request(type, data, timeoutMs = 30000) {
 async function route(msg, user) {
   if (msg.type === "attempt") return handleAttempt(msg.data, user);
   if (msg.type === "edit") return user.isGM ? handleEdit(msg.data) : { ok: false };
-  if (msg.type === "ensure") { const t = user.isGM ? await resolveActor(msg.data?.targetUuid) : null; return t ? { ok: true, kind: await ensureCard(t, msg.data?.img) } : { ok: false }; }
   return { ok: false };
 }
 

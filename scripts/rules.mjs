@@ -154,7 +154,12 @@ export function recordSeen(c, sections, head = "") {
 
 /* The sections as last seen, from the card alone (its creature's sheet is gone): only what the party knew. */
 export function seenSections(c, sections) {
-  return sections.map(s => ({ ...s, lines: (c.seen?.[s.key] ?? []).map(l => ({ ...l, html: l.desc ? `<p>${escText(l.desc)}</p>` : undefined })) }));
+  return sections.map(s => {
+    const kept = c.seen?.[s.key];
+    /* known, but learned before 0.2.0 and never read since: say so rather than "Nothing notable" */
+    if (kept === undefined && (c.known?.[s.key] === "all" || c.known?.[s.key]?.length)) return { ...s, lines: [{ id: "not-kept", text: "The party learned this, but its words weren't kept." }] };
+    return { ...s, lines: (kept ?? []).map(l => ({ ...l, html: l.desc ? `<p>${escText(l.desc)}</p>` : undefined })) };
+  });
 }
 const escText = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 

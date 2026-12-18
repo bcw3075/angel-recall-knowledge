@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
 import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
-import { kindOf, namedFor, handleEdit, cards } from "../../scripts/store.mjs";
+import { kindOf, namedFor, handleEdit, handleAttempt, cards, settleKind, migrate, onActorDeleted, grantLore } from "../../scripts/store.mjs";
 import { readFacts, plain, cutText, unlink, tempPart } from "../../scripts/facts.mjs";
 import "../../scripts/card.mjs";
 import "../../scripts/list.mjs";
@@ -15,11 +15,9 @@ import "../../scripts/entry.mjs";
 import "../../scripts/main.mjs";
 
 /* every test runs; the run fails at the end if any did (RK-6) */
-let n = 0; const failed = []; const pending = [];
-const t = (name, f) => {
-  const fail = e => { failed.push(name); console.error(`FAIL: ${name}\n`, e); };
-  try { const r = f(); if (r?.then) pending.push(r.then(() => { n++; }, fail)); else n++; } catch (e) { fail(e); }
-};
+/* tests run one after another, in order: they share the stand-in settings store */
+let n = 0; const failed = []; const tests = [];
+const t = (name, f) => { tests.push([name, f]); };
 const dir = new URL("../../scripts/", import.meta.url);
 
 t("every script parses", () => { for (const f of readdirSync(dir)) if (f.endsWith(".mjs")) execFileSync(process.execPath, ["--check", new URL(f, dir).pathname]); });
@@ -273,12 +271,14 @@ t("RK-7: a creature's Lores are on its Skills line; untrained skills PF2e adds a
   assert.deepEqual(f.skills.map(s => `${s.label} ${s.mod}`), ["Athletics 12", "Sailing Lore 8"]);
 });
 t("RK-9: steady numbers leave out what is happening to it now", () => {
-  const a = { items: { get: id => ({ own: { type: "action" }, eff: { type: "effect" } })[id] } };
+  const items = [{ id: "own", type: "action", slug: "aura", name: "Aura" }, { id: "eff", type: "effect", slug: "effect-raise-a-shield", name: "Effect: Raise a Shield" }, { id: "eff2", type: "effect", slug: "spell-effect-x", name: "Spell Effect: X" }];
+  const a = { items: { get: id => items.find(i => i.id === id), filter: f => items.filter(f) } };
   const stat = { modifiers: [
-    { slug: "frightened", type: "status", modifier: -2 }, { slug: "raised-shield", type: "circumstance", modifier: 2, source: "Actor.a.Item.eff" },
-    { slug: "x", type: "status", modifier: -1 }, { slug: "aura", type: "status", modifier: 1, source: "Actor.a.Item.own" }, { slug: "base", type: "untyped", modifier: 8 },
+    { slug: "frightened", type: "status", modifier: -2 }, { slug: "effect-raise-a-shield", type: "circumstance", modifier: 2, source: null },
+    { slug: "x", label: "Spell Effect: X", type: "status", modifier: -1 }, { slug: "y", type: "status", modifier: -1, source: "Actor.a.Item.eff2" },
+    { slug: "aura", type: "status", modifier: 1, source: null }, { slug: "base", type: "untyped", modifier: 8, source: null },
   ] };
-  assert.equal(tempPart(stat, a), -1, "frightened -2, shield +2, spell -1 out; its own aura and the base stay");
+  assert.equal(tempPart(stat, a), -2, "frightened -2, shield +2 (by slug), the spell's -1 (by label) and -1 (by source) out; its own aura and the base stay");
 });
 t("RK-15: a clock set back counts as no time gone by", () => {
   const c = A(newCard({}), { sec: "weaknesses", degree: D.F, now: 1000 }).card;
@@ -310,7 +310,8 @@ t("RK-17: an innate spell's uses a day", async () => {
 });
 t("RK-20 and RKS-5: text is parsed, the GM's secrets left out, and cut at a sentence", () => {
   assert.equal(plain('<p>Seen <b>here</b>.</p><section class="secret"><p>GM only</p></section>'), "Seen here .");
-  assert.equal(unlink("Uses @UUID[Compendium.x.Item.y]{Grab} and @Check[fortitude|dc:20]."), "Uses Grab and .");
+  assert.equal(unlink("Uses @UUID[Compendium.x.Item.y]{Grab} and @Check[fortitude|dc:20]."), "Uses Grab and DC 20 Fortitude.");
+  assert.equal(unlink("takes @Damage[2d6[fire]] damage (@Check[reflex|dc:24|basic:true] save) in a @Template[cone|distance:30]; @UUID[Compendium.a.b] [[/r 1d4 #x]]"), "takes 2d6 fire damage (DC 24 Reflex (basic) save) in a 30-foot cone; 1d4");
   const long = `${"A sentence here. ".repeat(40)}`;
   const cut = cutText(long, 600);
   assert.ok(cut.length <= 602 && cut.endsWith("…") && /\. …$/.test(cut), cut.slice(-20));
@@ -336,6 +337,71 @@ t("RK-13: a GM edit on a creature with no card makes it in one write; Forget nev
   assert.equal((await handleEdit({ op: "forget", kind: "Actor_g1" })).ok, true); assert.deepEqual(cards(), {});
 });
 
+/* ---- round 1 of the 0.2.0 review ---- */
+const SRC = "Compendium.pf2e.pathfinder-monster-core.Actor.gob";
+const KEY = "Compendium_pf2e_pathfinder-monster-core_Actor_gob";
+function goblin(id, name) {
+  const a = fakeActor({ id, name, source: SRC, img: "g.png", ...npc(), prototypeToken: {}, identificationDCs: { standard: { dc: 15 }, lore: [{ dc: 10 }, { dc: 8 }], skills: ["nature"] } });
+  a.name = name;
+  a.update = async u => { for (const [k, v] of Object.entries(u)) { const key = k.split(".").pop(); a.flags["angel-recall-knowledge"][key] = v; } };
+  actors.set(id, a); uuids.set(a.uuid, a);
+  return a;
+}
+t("review 1, finding 1: a placed creature renamed before its card is used gets its own card; after first use a rename doesn't move it", async () => {
+  uuids.set(SRC, { name: "Goblin Warrior" });
+  const g = goblin("gw1", "Goblin Warrior");
+  await settleKind(g, { auto: true });                    /* its token made */
+  assert.equal(g.getFlag("angel-recall-knowledge", "kind"), SRC); assert.equal(g.getFlag("angel-recall-knowledge", "kindAuto"), true);
+  g.name = "Lord Vex"; await settleKind(g, { auto: true, redo: true });   /* renamed: settled again */
+  assert.equal(g.getFlag("angel-recall-knowledge", "kind"), "own"); assert.equal(kindOf(g, false), "Actor_gw1");
+  const h = goblin("gw2", "Goblin Warrior B");
+  await settleKind(h, { auto: true }); await settleKind(h);   /* first used: for good */
+  assert.equal(h.getFlag("angel-recall-knowledge", "kindAuto"), false);
+  h.name = "Captain Hook"; await settleKind(h, { auto: true, redo: true });
+  assert.equal(kindOf(h, false), KEY, "a rename after first use doesn't move it");
+});
+t("review 1, finding 2: Show is refused when the creature's sheet can't be read", async () => {
+  resetSettings({ K: { ...newCard({ name: "Gone", ref: "Actor.gone" }), src: "" } });
+  const r = await handleEdit({ op: "show", kind: "K", sec: "weaknesses" });
+  assert.equal(r.ok, false); assert.equal(cards().K.known.weaknesses, undefined);
+});
+t("review 1, finding 3: old cards are read once and keep their words; a known section with no words says so", async () => {
+  uuids.set(SRC, { name: "Goblin Warrior" });
+  const g = goblin("gw3", "Goblin Warrior");
+  resetSettings({ [KEY]: { v: 1, name: "Goblin Warrior", ref: g.uuid, src: SRC, identified: true, known: { defences: "all", weaknesses: "all" }, lies: {}, chars: {} } });
+  await migrate();
+  const c = cards()[KEY];
+  assert.equal(c.v, CARD_VERSION); assert.equal(c.seen.defences.length, 2); assert.deepEqual(c.seen.weaknesses, []);
+  const old = { known: { defences: "all" }, seen: {} };
+  assert.equal(seenSections(old, S).find(s => s.key === "defences").lines[0].id, "not-kept");
+  /* a deleted creature leaves its words on the card */
+  resetSettings({ [KEY]: { ...newCard({ name: "Goblin Warrior", ref: g.uuid }), src: SRC, known: { defences: "all" } } });
+  actors.delete("gw3"); actors.delete("gw2");
+  await onActorDeleted(g);
+  assert.equal(cards()[KEY].ref, "", "no other goblin in the world"); assert.equal(cards()[KEY].seen.defences.length, 2);
+});
+t("review 1, finding 9: a try's refusals", async () => {
+  resetSettings({});
+  uuids.set(SRC, { name: "Goblin Warrior" });
+  const g = goblin("gw4", "Goblin Warrior");
+  const tok = (id, hidden, scene) => { const d = { documentName: "Token", hidden, parent: { id: scene }, actor: g, texture: { src: "t.png" }, uuid: `Scene.${scene}.Token.${id}` }; uuids.set(d.uuid, d); return d.uuid; };
+  const hero = fakeActor({ id: "h1", name: "Ash", type: "character", testUserPermission: (u) => u.id === "p1", skills: { nature: { label: "Nature" } }, itemTypes: { feat: [] } });
+  uuids.set(hero.uuid, hero);
+  const player = { id: "p1", isGM: false, viewedScene: "s1" };
+  const go = (targetUuid, o = {}) => handleAttempt({ targetUuid, actorUuid: hero.uuid, section: "defences", statistic: "nature", total: 20, nat: 10, ...o }, player);
+  assert.match((await go(tok("a", true, "s1"))).text, /can't be found/, "a hidden token");
+  assert.match((await go(tok("b", false, "s2"))).text, /can't be found/, "a token on another scene");
+  assert.match((await go(g.uuid)).text, /can't be found/, "a world actor with no card yet");
+  assert.match((await go(tok("c", false, "s1"), { statistic: "arcana" })).text, /can't recall this creature/, "a skill that doesn't fit");
+  assert.match((await handleAttempt({ targetUuid: tok("d", false, "s1"), actorUuid: hero.uuid, section: "defences", statistic: "nature", total: 20 }, { id: "p2", isGM: false, viewedScene: "s1" })).text, /don't own/, "someone else's character");
+  grantLore("old", { userId: "p1", actorUuid: hero.uuid, slug: "sailing-lore", kind: KEY, ease: "easy" });
+  const realNow = Date.now; Date.now = () => realNow() + 11 * 60 * 1000;
+  try { assert.match((await go(tok("e", false, "s1"), { statistic: "sailing-lore", loreRequestId: "old" })).text, /ruling wasn't found/, "a Lore ruling older than 10 minutes"); }
+  finally { Date.now = realNow; }
+  const ok = await go(tok("f", false, "s1"));
+  assert.equal(ok.ok, true); assert.equal(cards()[KEY].known.defences, "all"); assert.equal(cards()[KEY].seen.defences.length, 2);
+});
+
 /* a stand-in PF2e creature for readFacts */
 function npc({ melee = [], skills = {}, sourceSkills = {}, entries = [], spells = [] } = {}) {
   return {
@@ -346,6 +412,8 @@ function npc({ melee = [], skills = {}, sourceSkills = {}, entries = [], spells 
   };
 }
 
-await Promise.all(pending);
+for (const [name, f] of tests) {
+  try { await f(); n++; } catch (e) { failed.push(name); console.error(`FAIL: ${name}\n`, e); }
+}
 if (failed.length) { console.error(`${failed.length} unit test group(s) failed: ${failed.join("; ")}`); process.exit(1); }
 console.log(`${n} unit test groups passed`);

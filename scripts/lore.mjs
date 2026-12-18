@@ -28,7 +28,7 @@
  * SOFTWARE.
  */
 import { ID, SOCKET, esc } from "./ids.mjs";
-import { onSocket, resolveActor, kindOf, baseDC, grantLore, cardOf, charKey, isCardable } from "./store.mjs";
+import { onSocket, resolveActor, kindOf, baseDC, grantLore, cardOf, charKey, mayAsk } from "./store.mjs";
 import { charState, dcFor } from "./rules.mjs";
 import { sectionName } from "./sections.mjs";
 
@@ -120,8 +120,7 @@ export function registerLore() {
       if (roller.skills?.[msg.slug]?.lore !== true) { refuse(); return; }
       /* the same test as a try: a creature with a card for that player, a token not hidden (RKS-6), and a
        * creature with a Lore DC at all (RK-14: no "Easy (DC 0)") */
-      const tokenDoc = fromUuidSync(msg.targetUuid, { strict: false });
-      if (!isCardable(target, sender) || (tokenDoc?.documentName === "Token" && tokenDoc.hidden && !sender.isGM)) { refuse(); return; }
+      if (!mayAsk(target, msg.targetUuid, sender)) { refuse(); return; }
       if (baseDC(target, "easy") == null) { refuse(); return; }
       /* one open question per player: a new one closes the older popup (RKS-6) */
       for (const [id, e] of open) if (e.senderId === senderId) { open.delete(id); e.close(); }

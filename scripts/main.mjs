@@ -52,13 +52,21 @@ Hooks.on("userConnected", (user, connected) => { onUserConnection(user, connecte
 Hooks.on("updateWorldTime", () => { if (timeTimer) return; timeTimer = setTimeout(() => { timeTimer = null; refreshCards({ clock: true }); }, 500); });
 
 /* an open card follows its creature (RK-10) */
-Hooks.on("updateActor", actor => { onActorChanged(actor); });
+Hooks.on("updateActor", (actor, change) => {
+  /* HP alone changes nothing the card shows: no redraw (a redraw closes an open dropdown) */
+  const keys = Object.keys(foundry.utils.flattenObject(change ?? {})).filter(k => k !== "_id" && !k.startsWith("_stats"));
+  if (keys.length && keys.every(k => k.startsWith("system.attributes.hp"))) return;
+  onActorChanged(actor);
+  /* a creature renamed before its card was first used is settled again (RKS-1, the 0.2.0 review's finding 1) */
+  if (change?.name !== undefined && game.users.activeGM?.isSelf) settleKind(actor, { auto: true, redo: true }).catch(e => console.error(`${ID} |`, e));
+});
+Hooks.on("createActor", actor => { if (game.users.activeGM?.isSelf && actor.type === "npc") settleKind(actor, { auto: true, redo: true }).catch(e => console.error(`${ID} |`, e)); });
 Hooks.on("deleteActor", actor => { onActorChanged(actor, { deleted: true }); onActorDeleted(actor).catch(e => console.error(`${ID} |`, e)); });
 for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, item => { if (item.parent?.documentName === "Actor") onActorChanged(item.parent); });
 
 /* the active GM's page settles which card each creature uses before a player can target it (RKS-1) */
 Hooks.on("canvasReady", cv => { settleScene(cv?.scene).catch(e => console.error(`${ID} |`, e)); });
-Hooks.on("createToken", token => { if (game.users.activeGM?.isSelf && token.actor?.type === "npc") settleKind(token.actor).catch(e => console.error(`${ID} |`, e)); });
+Hooks.on("createToken", token => { if (game.users.activeGM?.isSelf && token.actor?.type === "npc") settleKind(token.actor, { auto: true }).catch(e => console.error(`${ID} |`, e)); });
 
 Hooks.on("renderChatMessageHTML", (message, html) => {
   /* only the module's own cards, written by a GM's page (RKS-2): a player's message can't carry these buttons */

@@ -5,6 +5,7 @@ import { ID, esc, safeKey } from "./ids.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 import { buildSections, SECTIONS, sectionName, sectionHint } from "./sections.mjs";
 import { newCard, charState, sectionView, partyState, seenSections, activeLie, lineKnown, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
+import { refreshList } from "./list.mjs";
 import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
 import { requestLore, cancelLore } from "./lore.mjs";
@@ -27,12 +28,15 @@ export function refreshCards({ clock = false } = {}) {
  * again; a creature the GM now keeps off the cards closes on players' pages (RK-10). */
 const sameCreature = (a, b) => !!a && !!b && (a === b || (baseActorOf(a)?.id && baseActorOf(a)?.id === baseActorOf(b)?.id) || a.uuid === b.uuid);
 export function onActorChanged(actor, { deleted = false } = {}) {
+  refreshList();   /* a creature kept off the cards leaves a player's open list too (the 0.2.0 review's finding 12) */
   for (const app of apps.values()) {
     if (!sameCreature(app.actor, actor)) continue;
     app.facts = null;
     if (deleted && (app.actor === actor || baseActorOf(app.actor)?.id === actor.id)) { app.actor = null; app.token = null; }
     if (app.actor && !game.user.isGM && offCards(app.actor)) { app.close(); continue; }
-    if (app.rendered) app.render();
+    /* a burst of changes (a turn's start, an effect running out) redraws once */
+    clearTimeout(app.changeTimer);
+    app.changeTimer = setTimeout(() => { if (app.rendered) app.render(); }, 300);
   }
 }
 
@@ -154,7 +158,8 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     for (const d of content.querySelectorAll("details")) if (opened.includes(d.dataset.line)) d.open = true;
     const nta = content.querySelector("textarea[data-lore]");
     if (draft && nta) { nta.value = draft.value; if (draft.focus) { nta.focus(); nta.setSelectionRange(draft.start, draft.end); } }
-    if (focusSel) content.querySelector(focusSel)?.focus({ preventScroll: true });
+    /* the pressed control may be gone (Show becomes Hide): the picked section's ask button instead */
+    if (focusSel) (content.querySelector(focusSel) ?? content.querySelector(`[data-ask="${CSS.escape(this.picked ?? act?.dataset?.sec ?? "")}"]`))?.focus({ preventScroll: true });
     const c = content.querySelector(".rk-card"); if (c) c.scrollTop = top;
     const s = content.querySelector(".rk-side"); if (s) s.scrollTop = side;
     this.wire(content);
@@ -237,7 +242,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     if (s.key === "lore") body += `<textarea data-lore aria-label="Lore" placeholder="Your own lore for this kind of creature: one fact a line. Players learn it like any other section.">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" class="rk-small" data-lore-save>Save the Lore</button></div>`;
     /* Hide whenever the party has anything there, lines learned one at a time included (RK-5) */
     const canHide = sectionAllOrSome(card, s.key);
-    const canShow = card.known?.[s.key] !== "all";
+    const canShow = card.known?.[s.key] !== "all" && !this.asSeen;   /* nothing to show without the creature's words */
     body += `<div class="rk-gmbar">${canShow ? `<button type="button" class="rk-small" data-gm="show" data-sec="${s.key}">Show to the party</button>` : ""}`
       + `${canHide ? `<button type="button" class="rk-small" data-gm="hide" data-sec="${s.key}">Hide from the party</button>` : ""}</div>`;
     return this.sectionShell(s, status, body);
@@ -303,7 +308,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
         + (st.step ? `<button type="button" class="rk-small" data-gm="resetTries" data-key="${esc(key)}">Back to the normal DC</button>` : "")
         + `</div></div>`;
     }
-    h += `<div class="rk-gmbar"><button type="button" class="rk-small" data-gm="showAll">Show everything (a creature they know)</button><button type="button" class="rk-small" data-gm="restAll">The party rests 10 minutes (every card)</button></div>`;
+    h += `<div class="rk-gmbar">${this.asSeen ? "" : `<button type="button" class="rk-small" data-gm="showAll">Show everything (a creature they know)</button>`}<button type="button" class="rk-small" data-gm="restAll">The party rests 10 minutes (every card)</button></div>`;
     /* which card this creature uses, and keeping it off the cards (only with its sheet) */
     if (!this.asSeen) {
       const own = this.actorFlag("kind") === "own";

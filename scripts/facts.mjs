@@ -17,8 +17,45 @@ export const plain = html => {
   for (const x of doc.querySelectorAll(".secret")) x.remove();
   return (doc.body?.textContent ?? "").replace(/\s+/g, " ").trim();
 };
-/* PF2e's text links read as their label: "@UUID[...]{Grab}" -> "Grab", "@Check[fortitude|dc:20]" -> "", "[[/r 1d6]]{1d6}" -> "1d6" */
-export const unlink = t => String(t ?? "").replace(/@\w+\[[^\]]*\](?:\{([^}]*)\})?/g, (m, label) => label ?? "").replace(/\[\[[^\]]*\]\](?:\{([^}]*)\})?/g, (m, label) => label ?? "").replace(/\s+/g, " ").trim();
+/* PF2e's text links as words, for text read without enriching: a label wins ("@UUID[...]{Grab}" -> "Grab");
+ * otherwise "@Damage[2d6[fire]]" -> "2d6 fire", "@Check[reflex|dc:24]" -> "DC 24 Reflex",
+ * "@Template[cone|distance:30]" -> "30-foot cone", "[[/r 1d6]]" -> "1d6", a bare "@UUID[...]" -> "".
+ * Brackets nest (a damage type inside a formula). */
+const cap = w => (w ? w[0].toUpperCase() + w.slice(1) : w);
+function linkWords(kind, body) {
+  const parts = body.split("|"), head = parts[0], opt = Object.fromEntries(parts.slice(1).map(p => p.split(":")).map(([k, ...v]) => [k.trim(), v.join(":").trim()]));
+  if (kind === "Damage") return head.replace(/\[([^\]]*)\]/g, " $1").replace(/,/g, " plus ").replace(/\s+/g, " ").trim();
+  if (kind === "Check") return [opt.dc ? `DC ${opt.dc}` : "", head.split(/[,\s]+/).map(cap).join(" or "), opt.basic === "true" ? "(basic)" : ""].filter(Boolean).join(" ");
+  if (kind === "Template") return `${opt.distance ? `${opt.distance}-foot ` : ""}${head.replace(/^type:/, "")}`.trim();
+  return "";
+}
+export function unlink(t) {
+  t = String(t ?? "");
+  let out = "", i = 0;
+  while (i < t.length) {
+    const m = /^@(\w+)\[/.exec(t.slice(i, i + 40));
+    if (m) {
+      let j = i + m[0].length, depth = 1;
+      while (j < t.length && depth) { if (t[j] === "[") depth++; else if (t[j] === "]") depth--; j++; }
+      const body = t.slice(i + m[0].length, j - 1);
+      let label = null;
+      if (t[j] === "{") { const k = t.indexOf("}", j); if (k > 0) { label = t.slice(j + 1, k); j = k + 1; } }
+      out += label ?? linkWords(m[1], body);
+      i = j; continue;
+    }
+    if (t.startsWith("[[", i)) {
+      const k = t.indexOf("]]", i);
+      if (k > 0) {
+        let j = k + 2, label = null;
+        if (t[j] === "{") { const e = t.indexOf("}", j); if (e > 0) { label = t.slice(j + 1, e); j = e + 1; } }
+        out += label ?? t.slice(i + 2, k).replace(/^\/\w+\s*/, "").replace(/#.*$/, "").trim();
+        i = j; continue;
+      }
+    }
+    out += t[i++];
+  }
+  return out.replace(/\s+/g, " ").replace(/\s+([.,;:)])/g, "$1").replace(/\(\s+/g, "(").trim();
+}
 /* cut at the last sentence end (else the last space) before `max`, with "…" when anything was cut (RK-20) */
 export function cutText(t, max = 600) {
   t = String(t ?? "");
@@ -34,12 +71,15 @@ const ordinal = n => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2
 /* The creature's steady numbers: what it is, not how it is doing right now (RK-9, Angel's rule for 0.2.0).
  * PF2e's prepared numbers carry what is happening to it now; these modifiers are taken back out:
  * - a condition (frightened, off-guard, sickened: a modifier whose slug is a condition, read live 2026-12-05);
- * - any status or circumstance modifier that doesn't come from one of the creature's own lasting items
- *   (a raised shield, cover, a spell's penalty: those come from effects or from nothing on the creature).
- * Its own abilities' bonuses and elite and weak stay in (PF2e folds elite and weak into the base). */
+ * - a modifier from an effect on the creature (a raised shield, cover, a spell's effect): its `source` names
+ *   an effect or condition item, or its slug or label is that item's (PF2e names a rule's modifier after its
+ *   item). `source` was null on every modifier read live 2026-12-18 (armour's included), so a modifier with
+ *   no way to tell is kept: its own abilities' bonuses and elite and weak always stay in. */
 export function tempPart(stat, actor) {
-  const own = src => { const it = src ? actor?.items?.get?.(String(src).split(".").pop()) : null; return !!it && !["effect", "condition"].includes(it.type); };
-  const temp = m => m.slug in (CONFIG.PF2E.conditionTypes ?? {}) || ((m.type === "status" || m.type === "circumstance") && !own(m.source));
+  const effects = (actor?.items?.filter?.(i => i.type === "effect" || i.type === "condition") ?? []);
+  const slugs = new Set(effects.map(i => i.slug).filter(Boolean)), names = new Set(effects.map(i => i.name).filter(Boolean));
+  const fromEffect = m => { const it = m.source ? actor?.items?.get?.(String(m.source).split(".").pop()) : null; return it ? ["effect", "condition"].includes(it.type) : slugs.has(m.slug) || names.has(m.label); };
+  const temp = m => m.slug in (CONFIG.PF2E.conditionTypes ?? {}) || fromEffect(m);
   return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
 }
 
