@@ -380,6 +380,7 @@ t("review 2, N1 and N2: the GM's card choice is firm at once; a copy of a used c
   await c.update({ "flags.angel-recall-knowledge.kind": SRC, "flags.angel-recall-knowledge.kindAuto": false });
   await settleKind(c, { auto: true, redo: true, fresh: true });
   assert.equal(kindOf(c, false), "Actor_gw6");
+  assert.match(readFileSync(new URL("card.mjs", dir), "utf8"), /flags\.\$\{ID\}\.kindBy`\]: "gm"/, "the GM tools mark their choice");
   const sh = goblin("gw8", "Raider Chief");                /* a copy of one the GM shared keeps the share (round 3, R3-1) */
   await sh.update({ "flags.angel-recall-knowledge.kind": SRC, "flags.angel-recall-knowledge.kindAuto": false, "flags.angel-recall-knowledge.kindBy": "gm" });
   await settleKind(sh, { auto: true, redo: true, fresh: true });

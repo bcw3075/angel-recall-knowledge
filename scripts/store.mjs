@@ -60,7 +60,7 @@ export async function settleKind(actor, { auto = false, redo = false, fresh = fa
   if (flag && (firm || (auto && !redo))) return;
   const kind = kindOf(actor, true, { ignoreFlag: true }) === safeKey(src) ? src : "own";
   if (flag === kind && !!base.getFlag(ID, "kindAuto") === auto) return;
-  await base.update({ [`flags.${ID}.kind`]: kind, [`flags.${ID}.kindAuto`]: auto }).catch(e => console.warn(`${ID} |`, e));
+  await base.update({ [`flags.${ID}.kind`]: kind, [`flags.${ID}.kindAuto`]: auto, [`flags.${ID}.-=kindBy`]: null }).catch(e => console.warn(`${ID} |`, e));
 }
 /* The active GM's page settles every creature on a scene as it is shown and as tokens are made, so the flag
  * is there before a player can target one (RKS-1). Only world actors with a compendium source and no flag. */

@@ -59,7 +59,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-1 (Medium): two made-up lies can name the same damage type
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); lies already on the card and the section's own truth are excluded from a new lie's damage type (`lieLines`); unit test.
 - **Where:** `scripts/rules.mjs:132` and `:138` (the fallback picks in `lieLines`); `:173-182` (`settleLies`).
 - **What is wrong:** when a critical failure's lie about weaknesses has no real resistance to turn round, it invents one: a random type from `COMMON_TYPES` that the creature has nothing real about (`present`). The lie about resistances does the same from the same pool. Neither looks at what the other section's lie already says, and `settleLies` only crosses a lie out against a *true* line. So two critical failures on one kind of creature can leave "Weakness: fire 3" and "Resistance: fire 3" both showing as known.
 - **Why it matters:** the asking doc promises the opposite: "the card never holds 'Weakness: fire' and 'Resistance: fire' side by side". A player who sees both knows at least one is a lie, which is what rk-12 works to hide. It needs both lies to fall back to an invented type; then it happens about 1 time in 8.
@@ -68,7 +68,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-2 (Medium): the name rule is a letters-inside test
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); whole-word match on the plain name (`namedFor`); unit test.
 - **Where:** `scripts/store.mjs:22` (`plainName`) and `:32` (the `includes` test in `kindOf`).
 - **What is wrong:** a creature shares its compendium entry's card when its name still *contains* the entry's name. `includes` matches letters anywhere, not whole words. A creature made from an entry called "Rat" and renamed "Pirate Captain" shares the Rat card (pi-**rat**-e); one made from "Ooze" and renamed "Boozer the Brute" shares the Ooze card.
 - **Why it matters:** the renamed creature is meant to get its own blank card. On the shared card, every section the party already learned about the plain creature shows as known for the renamed one, with the renamed one's own name and numbers, the first time anyone opens it. `settleKind` then keeps that choice for good as the `kind` flag. It only bites when the entry's name is short enough to hide inside another word, so it is rare, but when it happens it hands the party a boss's stat block.
@@ -77,7 +77,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-3 (Medium): once its world actor is deleted, a card opens on the wrong creature or not at all
 
-- **Status:** open. One part is to check live.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); the card keeps what the party learned as text (`seen`, `total`, `head`) and opens from it when its creature is gone, saying so; a renamed creature's card is never drawn from the plain one. Unit tests; the player's page view is to check live (u-6).
 - **Where:** `scripts/card.mjs:42-48` (`openKind`); `scripts/store.mjs:140-141` and `:218` (what a card keeps: `name`, `img`, `ref`, `src`); no `deleteActor` hook anywhere.
 - **What is wrong:** a card stores which sections are known, not what they say. To draw it, the module reads the creature again from `card.ref` (the world actor last asked about), else from `card.src` (the compendium entry that actor came from). Many GMs delete imported monsters after a fight. Then, from "What we know" or a chat card's button:
   - **a renamed creature with its own card** (a boss made from a plain creature) still has the plain entry as its `src`. Its card opens on the plain creature: the title and every "known" section show the plain creature's name and numbers, as if that were what the party learned about the boss;
@@ -89,7 +89,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-4 (Medium): persistent, splash and precision damage lose that word
 
-- **Status:** open. To check live against PF2e's data.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); damage keeps its category ("1d6 persistent fire"); the data shape was read live on PF2e 8.7.2; unit test.
 - **Where:** `scripts/facts.mjs:79` (reads `d.damage` and `d.damageType` only); `scripts/sections.mjs:51-53` (`damageText`).
 - **What is wrong:** each of an NPC strike's damage rolls has a category beside its formula and type (PF2e uses it for persistent, splash and precision damage). The card reads the formula and the type and drops the category, so "1d8+4 piercing plus 1d6 persistent fire" reads "1d8+4 piercing plus 1d6 fire".
 - **Why it matters:** this is the card telling the party something false about a creature they rolled well on. Persistent damage is a different threat from a one-off hit.
@@ -98,7 +98,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-5 (Medium): "known" is counted three ways, and one count can give a lie away
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); one count (`partyState`) for the GM's view, the list and the player's card; unit test.
 - **Where:** `scripts/list.mjs:13-14` (`rowsFor`); `scripts/card.mjs:155-167` (`gmSection`) and `:217` (the GM tools' count); `scripts/rules.mjs:96-108` (`sectionView`, what players see).
 - **What is wrong:** three places answer "does the party know this section?" differently.
   1. Players' cards (`sectionView`): known when the section is `"all"`, when it holds an active lie, or when every line was learned one at a time.
@@ -110,7 +110,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-6 (Medium): the tests load 2 of the 12 script files
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); `tools/test/stubs.mjs` lets the unit tests load every script; every test runs and the run fails at the end; GitHub runs them on every push.
 - **Where:** `tools/test/unit.mjs:5-6` (imports only `sections.mjs` and `rules.mjs`); `:8` (the runner); `:21-23` (the licence check).
 - **What is wrong:**
   - The other ten files (`store.mjs`, `card.mjs`, `facts.mjs`, `list.mjs`, `lore.mjs`, `entry.mjs`, `roll.mjs`, `main.mjs`, `style.mjs`, `ids.mjs`) are only syntax-checked. Their logic (which card a creature gets, who may try, what the GM's edits do, how a creature is read, the list's counts) is never run. Overall the tests run 23% of the lines.
@@ -123,7 +123,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-7 (Low): a creature's Lore skills are probably missing from its Skills line
 
-- **Status:** open. To check live.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); Lores read from the prepared skills (`lore: true`, read live), untrained added skills left out; unit test.
 - **Where:** `scripts/facts.mjs:94-95`.
 - **What is wrong:** the Skills line is built from the keys of the actor's saved `system.skills`. In PF2e a creature's Lore skills ("Sailing Lore +8") are lore items on the actor, not keys there, so they would not be listed. The prepared `actor.skills` does carry them (the card's own asking side finds a character's Lores that way, `card.mjs:201`).
 - **Why it matters:** a party that learns "Skills" gets an incomplete list, and a creature's Lore is often the flavourful part.
@@ -132,7 +132,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-8 (Low): an attack effect the module can't name is dropped
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); an unnamed effect shows its slug; unit test.
 - **Where:** `scripts/facts.mjs:66` (`effectName`); `:11` (`loc`).
 - **What is wrong:** `effectName` tries an item on the actor with that slug, then PF2e's table, then `?? e` to fall back to the slug itself. But `loc(undefined)` returns `""`, and `""` is not nullish, so the last fallback never runs. An effect with no item and no table entry becomes an empty string, and `attackText` filters empties out.
 - **Why it matters:** a homebrew strike "plus Venom" whose effect has no matching item shows no "plus" at all, with no warning to the GM.
@@ -141,7 +141,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-9 (Low): "steady numbers" takes off conditions only
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); conditions and modifiers from effect or condition items are taken out (the modifier's `source` is the effect item's uuid, read live 2026-12-18), speeds included; unit tests.
 - **Where:** `scripts/facts.mjs:20-21` (`condPart`, `steady`); `:38-52` (`speedsOf`).
 - **What is wrong:** the card's numbers are meant to be "what it is, not how it is doing right now". `condPart` removes modifiers whose slug is a PF2e condition. Modifiers from anything else that is temporary stay in: a raised shield, cover, a spell effect's status penalty. Speeds are read as prepared and never steadied, so a creature slowed by a spell shows the slower speed.
 - **Why it matters:** two players opening the card at different moments of a fight can read different ACs for the same creature. Small, and the decision as written only promises conditions.
@@ -150,7 +150,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-10 (Low): an open card goes stale, and "Keep it off the cards" doesn't reach open cards
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); an open card redraws when its creature or items change (debounced, HP-only changes skipped) and closes on players' pages when kept off the cards.
 - **Where:** `scripts/card.mjs:82-88` (`this.facts` is read once per window); `:294-299` (`setOff`); `scripts/main.mjs:41-51` (no hook there, or anywhere, for an actor or its items changing); `scripts/list.mjs:11-19`.
 - **What is wrong:** a card window reads the creature when it first draws and again only when the GM's Lore text changes. Nothing listens for the actor changing, so a card left open shows the old numbers after the GM edits the creature or makes it elite. When the GM ticks "Keep it off the cards", players who already have that card open keep it, and it stays in their "What we know" list (a click there then warns).
 - **Why it matters:** the tick is for a disguised or secret creature; the GM expects it to vanish from players' screens when she ticks it.
@@ -159,7 +159,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-11 (Low): a GM with no party members has no character to ask with
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); a GM with no party members asks with the player-owned characters.
 - **Where:** `scripts/card.mjs:52-61` (`characters`).
 - **What is wrong:** a player without a party falls back to the characters they own. A GM never does: her list is the party's members, plus characters among her controlled tokens. In a world whose party actor is empty or missing she gets "You have no character to ask with" unless she first selects a character's token.
 - **Why it matters:** the module is also used in another GM's world, where the party actor may not be kept up. The GM is the one who tests and demonstrates the card.
@@ -168,7 +168,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-12 (Low): a shared card takes after the last creature asked about
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); a shared card names itself after the creature it was made from, not the last one asked about (`prefer`).
 - **Where:** `scripts/store.mjs:140-141`.
 - **What is wrong:** every try overwrites the card's `name`, `ref` and (from a token) `img` with the creature just asked about. On a card shared by several world actors (a plain one, an elite copy, "Goblin Warrior Sergeant"), "What we know" then shows the last one's name and picture, and opening the card from the list shows that one's numbers.
 - **Why it matters:** elite and weak sharing a card is a recorded decision; this is the side effect nobody chose. The party's entry for "Goblin Warrior" can be titled after, and show the numbers of, a tougher variant met once.
@@ -177,7 +177,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-13 (Low): GM tool clicks give no word when they fail
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); GM tool clicks go through one request wrapper that says when they fail; an edit on a creature with no card makes it in the same write; unit test.
 - **Where:** `scripts/card.mjs:274-281` (`gmEdit`), `:284-305` (`setKind`, `setOff`, `saveLore`); `scripts/card.mjs:42-48` (`openKind`).
 - **What is wrong:**
   - `gmEdit` ignores the answer to its request. If the active GM's page doesn't answer (30 seconds) or refuses, the button just does nothing.
@@ -190,7 +190,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-14 (Low): Lore rulings have loose ends
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); rulings lapse after 10 minutes, a waiting question is cancelled when the GM's page leaves, one open question per player, refused at once for a creature the player can't ask about.
 - **Where:** `scripts/store.mjs:100-101` (`grants`); `scripts/lore.mjs:58-66` (`promptData`), `:93-95` (`onUserConnection`), `:109-123` (the request handler).
 - **What is wrong:**
   - A GM's yes is kept in `grants` until that player rolls with it. It records `at` but nothing reads it: a player who closes the roll dialog keeps a ruling that never lapses (until the GM's page reloads). The doc says a yes is good for one roll; it doesn't say for how long.
@@ -203,7 +203,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-15 (Low): setting the world clock back ends every rest
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); time since a try never goes below zero; unit test.
 - **Where:** `scripts/rules.mjs:64-70` (`charState`).
 - **What is wrong:** a rest and a harder follow-up DC hold only while `now - then` is between 0 and 600 seconds. If world time is set to before the failed try (a calendar correction, a "rewind"), the difference is negative and both end at once.
 - **Why it matters:** harmless most days; surprising after the GM fixes the date. Locks are not affected.
@@ -212,7 +212,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-16 (Low): some "lies" are the truth
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); resistances, a single speed and traits always find a false line; a lie with nothing false is recorded as the truth; unit test.
 - **Where:** `scripts/rules.mjs:137` (resistances with nothing hidden), `:154` (speed), `:157-161` (traits), `:163` (sections left out).
 - **What is wrong:** a critical failure after identification always counts as a lie: the character is locked and the GM's whisper says "told a lie". But the lie can equal the truth:
   - on a section the creature has nothing in (no resistances and no weakness to turn round, no abilities, no spells), the lie is "Nothing notable", which is true. Weaknesses is the exception: it always invents one;
@@ -224,7 +224,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-17 (Low): spells show no uses a day or "at will"
 
-- **Status:** open. To check live.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); innate spells show their uses a day, "(×3)"; unit test.
 - **Where:** `scripts/facts.mjs:83-90`.
 - **What is wrong:** a spellcasting entry is read as name, DC, attack and spell names by rank. An innate spell's "at will", "constant" or "3 a day" is not read, so the card lists the name alone.
 - **Why it matters:** for many creatures the at-will and constant spells are the tactically important ones, and the printed stat block shows them.
@@ -233,7 +233,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-18 (Low): every try reads the whole creature inside the write queue
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); a try reads the creature outside the write queue, without enriching text.
 - **Where:** `scripts/store.mjs:66-76` (`mutate`), `:145` (`readFacts` inside it); `scripts/facts.mjs:62-65` (an `await` per ability); `scripts/main.mjs:15` (the setting's `onChange`).
 - **What is wrong:** each try enriches every ability's description one after another while holding the single write queue; then the whole `cards` setting (every card ever made) is saved and sent to every page, and every open card and list redraws on every page. A player's own card also enriches every ability on opening, though it shows only the known ones.
 - **Why it matters:** fine at one table today. It grows with every kind of creature met, for good (rk-6), and a second try queued behind a slow first one waits on text that the try doesn't need.
@@ -242,7 +242,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-19 (Low): keyboard and screen reader
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); each section's question is a real button with focus kept across redraws.
 - **Where:** `scripts/card.mjs:143` and `:168` (a `section` with `role="button"` and `tabindex="0"` that contains `details`, buttons and a textarea); `:93-107` (`_replaceHTML`).
 - **What is wrong:** a button that holds other controls is announced badly by screen readers and is not valid ARIA. Every click redraws the whole window with `innerHTML`, which drops keyboard focus: after picking a section with Enter, focus is back at the top of the window. Only the Lore textarea's focus is restored.
 - **Why it matters:** the module already takes care here (labels, `aria-pressed`, Enter and Space on sections); this is the remaining gap for anyone playing by keyboard.
@@ -251,7 +251,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-20 (Low): the "about" text is cut mid-word
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); cut at a sentence end with "…"; unit test.
 - **Where:** `scripts/facts.mjs:99`.
 - **What is wrong:** the creature's public notes are cut with `.slice(0, 600)`: mid-word, mid-sentence, no ellipsis.
 - **Suggested fix:** cut at the last sentence end (or the last space) before 600 and add "…" when anything was cut.
@@ -259,7 +259,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-21 (Low): every push to `main` is a release
 
-- **Status:** open. The same finding and fix as EB-16 in the Encounter Builder's review; one fix in the build tools serves every module.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); `tools/release-check.py` (run by GitHub on every push) fails a push whose committed zip isn't the gate's build of that tree. It detects, it can't prevent: releases from GitHub's Releases need Rhea.
 - **Where:** `module.json` (`manifest` and `download` are raw files on `main`); `tools/githooks/pre-push`.
 - **What is wrong:** Foundry installs whatever `main` holds. The only guard is the `pre-push` hook, and `core.hooksPath` is set by `guide start`: a fresh clone that never ran it has no hook (this review's clone had none). Nothing on GitHub's side checks that the pushed tree is one the gate stamped.
 - **Why it matters:** a thread that edits code and pushes without `guide start` ships to both worlds on their next update check.
@@ -268,7 +268,7 @@ No High finding: nothing found here loses data or breaks the module in ordinary 
 
 ### RK-22 (Low): dead code, and data nothing reads
 
-- **Status:** open.
+- **Status:** fixed in 0.2.0 (2026-12-18, record docs/changes/0.2.0.md); dead code and unused data removed; old cards migrated once (`v` 2).
 - **Where and what:**
   - `scripts/card.mjs:113` and `:119`: `const id = ...` then `void id;`. Unused.
   - `scripts/card.mjs:132`: `let body = ""` is always overwritten.
