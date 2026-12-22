@@ -26,7 +26,7 @@ export const SECTION_HINTS = {
   identity: "name, kind, level, traits",
   defences: "AC, saves, HP",
   weaknesses: "damage that hurts it more",
-  resistances: "damage it shrugs off or ignores",
+  resistances: "damage that hurts it less",
   abilities: "special abilities and auras",
   reactions: "what it does when triggered",
   attacks: "Strikes: bonus and damage",
