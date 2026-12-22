@@ -4,7 +4,7 @@
 import { ID, esc, safeKey } from "./ids.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 import { buildSections, SECTIONS, sectionName, sectionHint } from "./sections.mjs";
-import { newCard, charState, sectionView, partyState, seenSections, activeLie, lineKnown, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
+import { newCard, charState, sectionView, partyState, seenSections, lostLines, activeLie, lineKnown, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
 import { refreshList } from "./list.mjs";
 import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
@@ -240,6 +240,9 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const active = activeLie(card, s.key);
     const status = active ? "Party believes a lie" : state === "all" ? "Party knows" : state === "partial" ? "Party knows part" : "Hidden from party";
     let body = s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden")).join("") : `<div class="rk-line ${state === "all" ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
+    /* the sheet is gone: what the party hadn't learned isn't kept, which isn't "nothing" */
+    const lost = this.asSeen && state !== "all" ? lostLines(card, s) : 0;
+    if (lost) body = `${s.lines.length ? body : ""}<div class="rk-line rk-hidden">${lost === 1 ? "One line" : `${lost} lines`} the party hadn't learned went with the creature's sheet.</div>`;
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
       body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party (turned out wrong)" : `The party believes (a lie from ${esc(lie.by)}'s critical failure)`}: ${esc(lines.join(" / ") || "Nothing notable.")}${lie.past?.length ? ` (struck through before: ${esc(lie.past.map(l => l.text).join(" / "))})` : ""} `

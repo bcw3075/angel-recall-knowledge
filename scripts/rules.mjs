@@ -169,6 +169,10 @@ export function seenSections(c, sections) {
     return { ...s, lines: (kept ?? []).map(l => ({ ...l, html: l.desc ? `<p>${escText(l.desc)}</p>` : undefined })) };
   });
 }
+/* How many of a section's lines went with the creature's sheet: it had more than the card kept (0.2.2). */
+export function lostLines(c, section) {
+  return Math.max(0, (Number(c.total?.[section.key]) || 0) - section.lines.length);
+}
 const escText = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 
 /* "What we know": one row per card. A player sees a card once the party knows anything on it (its name

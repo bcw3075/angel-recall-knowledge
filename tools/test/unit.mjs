@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
-import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
+import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, lostLines, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
 import { kindOf, namedFor, handleEdit, handleAttempt, cards, settleKind, migrate, onActorDeleted, grantLore } from "../../scripts/store.mjs";
 import { readFacts, plain, cutText, unlink, tempPart, withDCs } from "../../scripts/facts.mjs";
 import "../../scripts/card.mjs";
@@ -246,6 +246,9 @@ t("RK-3: what the party learned is kept on the card, and can be drawn without th
   assert.equal(card.total.abilities, 2);
   const drawn = seenSections(card, S.map(s => ({ ...s, lines: [] })));
   assert.equal(drawn.find(s => s.key === "abilities").lines.length, 2); assert.equal(drawn.find(s => s.key === "defences").lines.length, 0);
+  /* 0.2.2: the GM's card counts what went with the sheet instead of saying "Nothing notable" */
+  assert.equal(lostLines(card, drawn.find(s => s.key === "defences")), S.find(s => s.key === "defences").lines.length);
+  assert.equal(lostLines(card, drawn.find(s => s.key === "abilities")), 0);
   assert.equal(partyState(card, "identity", card.total.identity), "partial");
 });
 t("RK-4: persistent damage keeps its word, also in a lie", () => {

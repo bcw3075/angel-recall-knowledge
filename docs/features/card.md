@@ -51,6 +51,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 - A GM with no party members asks with any character a player owns (0.2.0, RK-11).
 - GM tool clicks go through one `gmRequest`: a refusal, no answer or an error says so on screen (0.2.0, RK-13).
 - Text from a creature (its notes, sense and language details) is turned into plain text by parsing (`DOMParser`), never by putting it into a live element (0.2.0).
+- **A creature's sheet gone, the GM's view** (0.2.2, seen live): the lines the party hadn't learned aren't kept, so each section says how many went with the sheet (`lostLines`) instead of "Nothing notable".
 
 ## Checks
 - (cd-1) {live} {player} As Test Player, a targeted creature's card shows "Unknown creature", every section blurred the same, no real text in the page's HTML for a hidden section.
