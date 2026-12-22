@@ -39,7 +39,7 @@ export function onActorChanged(actor, { deleted = false } = {}) {
     if (app.actor && !game.user.isGM && offCards(app.actor)) { app.close(); continue; }
     /* a burst of changes (a turn's start, an effect running out) redraws once */
     clearTimeout(app.changeTimer);
-    app.changeTimer = setTimeout(() => { if (app.rendered) app.render(); }, 300);
+    app.changeTimer = setTimeout(() => { if (!app.rendered) return; if (app.busy) { app.render(); return; } /* a roll or a Lore question is out: it moves when that ends */ app.follow().then(stay => { if (stay) app.render(); }).catch(e => console.error(`${ID} |`, e)); }, 300);
   }
 }
 
@@ -47,14 +47,15 @@ export function onActorChanged(actor, { deleted = false } = {}) {
 export async function openCard({ token = null, actor = null, roller = null, statistic = null, kind = null } = {}) {
   actor = token?.actor ?? actor;
   if (!isCardable(actor)) { ui.notifications.warn("Target one creature to recall knowledge about it."); return null; }
-  kind ??= kindOf(actor);   /* "What we know" and the chat button name the card itself */
-  return showApp({ kind, actor, token, roller, statistic });
+  kind ??= kindOf(actor);
+  return showApp({ kind, actor, token, roller, statistic, follows: true });
 }
 
-async function showApp({ kind, actor, token = null, roller = null, statistic = null }) {
+async function showApp({ kind, actor, token = null, roller = null, statistic = null, follows = false }) {   /* "What we know" and the chat button name the card itself: it doesn't follow */
   let app = apps.get(kind);
   if (!app) { app = new CardApp({ kind, actor, token }); apps.set(kind, app); }
   else { app.actor = actor; app.token = token; app.facts = null; }
+  app.follows = follows;
   if (roller) app.charId = roller.id;
   if (statistic) app.choice = `skill:${statistic}`;
   await app.render({ force: true });
@@ -153,7 +154,8 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const opened = [...content.querySelectorAll("details[open]")].map(d => d.dataset.line);
     /* the GM's unsaved Lore and the caret survive a redraw (the clock redraws open cards) */
     const ta = content.querySelector("textarea[data-lore]");
-    const draft = ta && this.loreDirty ? { value: ta.value, focus: document.activeElement === ta, start: ta.selectionStart, end: ta.selectionEnd } : null;
+    /* kept on the window, so "See it as the players do", which has no Lore box, doesn't lose it (0.2.2) */
+    const draft = this.loreDirty ? { value: this.loreDraft ?? ta?.value ?? "", focus: !!ta && document.activeElement === ta, start: ta?.selectionStart, end: ta?.selectionEnd } : null;
     /* and so does keyboard focus on any control (RK-19): found again by its data attributes */
     const act = content.contains(document.activeElement) && document.activeElement !== ta ? document.activeElement : null;
     const focusSel = act ? ["data-ask", "data-choice", "data-gm", "data-char", "data-roll", "data-as-player", "data-kind-set", "data-off", "data-lore-save", "data-cancel-lore"].map(a => (act.hasAttribute(a) ? `[${a}${act.getAttribute(a) ? `="${CSS.escape(act.getAttribute(a))}"` : ""}]${act.dataset.sec ? `[data-sec="${CSS.escape(act.dataset.sec)}"]` : ""}${act.dataset.key ? `[data-key="${CSS.escape(act.dataset.key)}"]` : ""}` : null)).find(Boolean) : null;
@@ -214,6 +216,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     if (v.lieLines) {
       const lines = v.lieLines.map(l => (l.id ? s.lines.find(x => x.id === l.id) : { text: l.text })).filter(Boolean);
       body = lines.length ? lines.map(l => this.lineHTML(l)).join("") : none;
+      if (v.wrong) body += this.wrongHTML(s, v.wrong);
     } else if (v.state === "all") {
       body = (s.lines.length ? s.lines.map(l => this.lineHTML(l)).join("") : none) + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
     } else {
@@ -232,14 +235,14 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
 
   gmSection(card, s) {
     /* the party's state exactly as the player's card shows it (RK-5) */
-    const state = this.asSeen ? partyState(card, s.key, card.total?.[s.key] ?? null) : partyState(card, s.key, s.lines.length);
+    const state = this.asSeen ? partyState(card, s.key, card.total?.[s.key] ?? null) : partyState(card, s.key, s.lines.length, s.lines);
     const lie = card.lies?.[s.key];
     const active = activeLie(card, s.key);
     const status = active ? "Party believes a lie" : state === "all" ? "Party knows" : state === "partial" ? "Party knows part" : "Hidden from party";
     let body = s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden")).join("") : `<div class="rk-line ${state === "all" ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
-      body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party (turned out wrong)" : `The party believes (a lie from ${esc(lie.by)}'s critical failure)`}: ${esc(lines.join(" / ") || "Nothing notable.")} `
+      body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party (turned out wrong)" : `The party believes (a lie from ${esc(lie.by)}'s critical failure)`}: ${esc(lines.join(" / ") || "Nothing notable.")}${lie.past?.length ? ` (struck through before: ${esc(lie.past.map(l => l.text).join(" / "))})` : ""} `
         + `<button type="button" class="rk-small" data-gm="clearLie" data-sec="${s.key}">${lie.wrong ? "Remove the crossed-out lines" : "Cross the lie out"}</button></div>`;
     }
     if (s.key === "lore") body += `<textarea data-lore aria-label="Lore" placeholder="Your own lore for this kind of creature: one fact a line. Players learn it like any other section.">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" class="rk-small" data-lore-save>Save the Lore</button></div>`;
@@ -299,7 +302,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const chars = Object.entries(card.chars ?? {});
     let h = `<div class="rk-box"><p><b>GM tools</b></p>`;
     /* counted exactly as the player's card shows it (RK-5) */
-    const knownCount = this.sections.filter(s => (this.asSeen ? partyState(card, s.key, card.total?.[s.key] ?? null) : partyState(card, s.key, s.lines.length)) === "all").length;
+    const knownCount = this.sections.filter(s => (this.asSeen ? partyState(card, s.key, card.total?.[s.key] ?? null) : partyState(card, s.key, s.lines.length, s.lines)) === "all").length;
     h += `<p class="rk-muted">The party knows ${knownCount} of ${SECTIONS.length} sections${card.identified ? " and the creature's name" : "; it isn't identified yet"}.</p>`;
     if (!chars.length) h += `<p class="rk-muted">Nobody has tried yet.</p>`;
     for (const [key, ch] of chars) {
@@ -340,7 +343,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     root.querySelector("[data-cancel-lore]")?.addEventListener("click", () => { cancelLore(); });
     root.querySelector("[data-as-player]")?.addEventListener("change", ev => { this.asPlayer = ev.target.checked; this.render(); });
     for (const b of root.querySelectorAll("[data-gm]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.gmEdit(b.dataset.gm, b.dataset); });
-    root.querySelector("textarea[data-lore]")?.addEventListener("input", () => { this.loreDirty = true; });
+    root.querySelector("textarea[data-lore]")?.addEventListener("input", ev => { this.loreDirty = true; this.loreDraft = ev.target.value; });
     for (const b of root.querySelectorAll("[data-kind-set]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.setKind(b.dataset.kindSet); });
     root.querySelector("input[data-off]")?.addEventListener("change", ev => { this.setOff(ev.target.checked); });
     root.querySelector("[data-lore-save]")?.addEventListener("click", ev => { ev.stopPropagation(); this.saveLore(root.querySelector("textarea[data-lore]")?.value ?? ""); });
@@ -362,7 +365,19 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Forget this card?" }, content: "<p>Everything the party learned about this kind of creature, its lies and every lock go. Your Lore text goes too.</p>", rejectClose: false });
       if (!ok) return;
     }
+    if (!(await this.follow())) return;
     await gmRequest({ op, kind: this.kind, key: data.key, sec: data.sec, targetUuid: this.targetUuid(), img: this.img() });
+  }
+  /* a window opened for a creature (not for a card from "What we know") stays with the creature: renamed before its card's first use, it has
+   * another card now, and the window moves there. False: it moved, and nothing was changed on the old one (0.2.2). */
+  async follow() {
+    if (!this.follows || !this.actor || kindOf(this.actor) === this.kind) return true;
+    const { token, actor, loreDirty, loreDraft } = this, keep = { asPlayer: this.asPlayer, picked: this.picked, charId: this.charId, choice: this.choice, message: this.message };
+    await this.close();
+    const app = await openCard({ token, actor });
+    if (app) { Object.assign(app, keep, loreDirty ? { loreDirty, loreDraft } : {}); app.render(); }   /* the question, and unsaved Lore, move with it */
+    if (game.user.isGM) ui.notifications.info("This creature uses another card now; here it is.");
+    return false;
   }
 
   /* own card / share the compendium entry's: a flag on the world actor; the window reopens on the new card */
@@ -388,8 +403,9 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
   }
 
   async saveLore(text) {
+    if (!(await this.follow())) return;
     const r = await gmRequest({ op: "setLore", kind: this.kind, text, targetUuid: this.targetUuid(), img: this.img() });
-    if (r?.ok) { this.loreDirty = false; ui.notifications.info("Lore saved."); this.render(); }
+    if (r?.ok) { this.loreDirty = false; this.loreDraft = null; ui.notifications.info("Lore saved."); this.render(); }
   }
 
   async roll(ev) {
@@ -423,10 +439,10 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       this.message = "The roll failed (the console says why).";
     } finally {
       this.busy = false; this.waitingLore = false;
-      if (this.rendered) this.render();
+      if (this.rendered && (await this.follow())) this.render();
     }
   }
 }
 
 /* the party has something in a section (known whole, lines one at a time, or a lie it believes) */
-const sectionAllOrSome = (card, key) => card.known?.[key] === "all" || (Array.isArray(card.known?.[key]) && card.known[key].length > 0);
+const sectionAllOrSome = (card, key) => card.known?.[key] === "all" || (Array.isArray(card.known?.[key]) && card.known[key].length > 0) || !!card.lies?.[key];

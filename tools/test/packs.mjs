@@ -12,6 +12,10 @@ if (!packs) { console.error("usage: node tools/test/packs.mjs <pf2e repo>/packs/
 const root = other ? pathToFileURL(`${other.replace(/\/$/, "")}/`).href : new URL("../../", import.meta.url).href;
 const { readFacts } = await import(new URL("scripts/facts.mjs", root).href);
 const { buildSections } = await import(new URL("scripts/sections.mjs", root).href);
+const { lieLines, newCard } = await import(new URL("scripts/rules.mjs", root).href);
+/* PF2e's own English words, for the shared texts abilities point to (0.2.2) */
+const en = JSON.parse(readFileSync(join(packs, "../../static/lang/en.json"), "utf8"));
+game.i18n.localize = k => { const v = String(k).split(".").reduce((o, p) => o?.[p], en); return typeof v === "string" ? v : k; };
 
 const creatures = [];
 (function walk(d) {
@@ -45,7 +49,17 @@ const words = t => String(t ?? "").replace(/<[^>]*>/g, " ").replace(/^[\s;,(]+|[
 const missing = {}, note = (kind, what) => { (missing[kind] ??= []).push(what); };
 let checked = 0;
 for (const src of creatures) {
-  const sections = Object.fromEntries(buildSections(await readFacts(actorOf(src), { enrich: false })).map(s => [s.key, s.lines.map(l => l.text)]));
+  const facts = await readFacts(actorOf(src), { enrich: false }), built = buildSections(facts);
+  /* every ability's words are kept, and no lie is one of the creature's own lines, whatever else the party knows (0.2.2) */
+  for (const i of src.items.filter(x => x.type === "action" && words(x.system.description?.value))) { checked++; if (![...built[4].lines, ...built[5].lines].some(l => l.text.startsWith(i.name) && l.desc)) note("ability with no words", `${src.name}: ${i.name}`); }
+  for (const s of built) for (const other of [{}, { weaknesses: "all", resistances: "all" }]) {
+    checked++;
+    const card = newCard({}); card.known = { ...other }; delete card.known[s.key];
+    const lie = lieLines(card, s, facts);
+    if (lie.some(x => x.text && s.lines.some(l => l.text === x.text))) note("lie that is true", `${src.name}: ${s.key}`);
+    if ((s.key === "weaknesses" || s.key === "resistances") && !lie.length) note("no lie made up", `${src.name}: ${s.key}`);
+  }
+  const sections = Object.fromEntries(built.map(s => [s.key, s.lines.map(l => l.text)]));
   const want = (kind, sec, text) => { checked++; if (text && !sections[sec].some(l => l.includes(text))) note(kind, `${src.name}: ${text}`); };
   const ord = n => `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n] ?? "th"}`;
   for (const e of src.items.filter(i => i.type === "spellcastingEntry")) {

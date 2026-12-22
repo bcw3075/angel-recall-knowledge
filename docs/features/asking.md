@@ -31,9 +31,14 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - **The roll stays secret** (Rhea, 2026-12-05, 0.1.1, asked after a player at the table said he couldn't see his roll): the roller sees only the public line; the total and d20 stay in the GM's whisper, as the rules make Recall Knowledge a secret check and a shown nat 1 would give a lie away. PF2e's roll dialog's Roll Visibility (Blind by default for Recall Knowledge) doesn't matter here: the module posts no PF2e roll card.
 - **A lie about AC, skills or speed leaves out the true small print** (0.2.1): the notes added to the card would be a truth inside the lie; a creature with only a speed note gets no speed lie.
 
+- **A second lie about the same section** (0.2.2): the struck lines of the first stay struck beside it, it never repeats them (its numbers are further off, its false trait another), and where a lie only leaves things out (abilities, reactions, spells, Lore) and one has already turned out wrong, a critical failure brings nothing to mind (the lock stays; the GM's whisper says so).
+- **A lie about damage types is always found** (0.2.2): the party knowing the other section whole counts only for the types the creature has there; it had stopped every made-up lie. A type it is both weak and resistant to is never used. Tiny numbers (HP 1, Speed 5, AC 5 or less) go up instead of down.
+- **A false trait stands in its place in the order** (0.2.2); at the end of a list that is always in order it gave the lie away.
+- **A creature with no creature-type trait** (86 in PF2e's packs, such as trolls that are only "giant, troll") names no skill in PF2e: all seven Recall Knowledge skills are offered at its normal DC (0.2.2, Angel's call: GM Core leaves the skill to the GM).
+- **The clock set back** (0.2.2): a rest or a harder DC stamped later than the new time starts again from it (`onClockBack`), instead of lasting until the clock catches up.
 ## How it works
-- The public line for "What it is" reads "Ash recalls what the Hydra is." (the other sections: "Ash recalls the Hydra's weaknesses.").
-- The player's page rolls through PF2e's own action (`rollCheck`: its `use` with `message: { create: false }`) and sends the total and the d20 to the active GM's page (`request` with "attempt"), which checks the sender owns the character, the skill fits (or the Lore ruling it granted), works out the DC (`baseDC` plus the step), the degree (`degreeOf`) and the result (`applyAttempt`), writes the card, posts a public line ("Ash recalls the Hydra's weaknesses.") and the GM's whisper, and replies with the player's words.
+- The public line for "What it is" reads "Ash recalls what Hydra is." (the other sections: "Ash recalls Hydra's weaknesses.").
+- The player's page rolls through PF2e's own action (`rollCheck`: its `use` with `message: { create: false }`) and sends the total and the d20 to the active GM's page (`request` with "attempt"), which checks the sender owns the character, the skill fits (or the Lore ruling it granted), works out the DC (`baseDC` plus the step), the degree (`degreeOf`) and the result (`applyAttempt`), writes the card, posts a public line ("Ash recalls Hydra's weaknesses.") and the GM's whisper, and replies with the player's words.
 - Assurance sends no roll: the GM's page works the total out itself.
 - Only creatures (`npc` actors) get a card; hazards are a later slice (Fable pass: the facts for them aren't read yet). An enemy built as a character (`character` actor) gets none.
 - The GM's page accepts a player's try only about a creature the player can see (a token that isn't hidden, on the scene that player is looking at: 0.2.0) or one whose card the party already has (opened from "What we know"), and takes the card's picture from the token itself, never from the player's message (0.1.0 review).
@@ -61,6 +66,9 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-13) {live} {player} A try about a token on another scene than the player's is refused; a Lore question about a creature kept off the cards is refused at once.
 - (ak-14) {unit} 0.2.1: lies with notes beside the number (the unit tests).
 
+- (ak-15) {live} {player} 0.2.2: two critical failures on one section, the first lie struck through between them: the second reads differently and the first stays struck.
+- (ak-16) {live} 0.2.2: the world clock set back during a rest: the rest ends 10 minutes after the new time.
+- (ak-17) {unit} 0.2.2: lies with the other section known, second lies, tiny numbers, no-type creatures, the clock (the unit tests).
 ## Traps
 
 ## Open items

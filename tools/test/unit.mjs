@@ -168,7 +168,7 @@ t("the GM's Lore lines are keyed by their text (review 0.1.0)", () => {
 t("the identity lie adds a trait that is no creature type (review 0.1.0)", () => {
   const card = A(newCard({}), { key: "bo", name: "Bo", sec: "weaknesses", degree: D.S }).card;   /* identified: the name line known */
   const lie = lieLines(card, sec("identity"), facts, () => 0);
-  assert.deepEqual(lie, [{ id: "name" }, { text: "Traits: Beast, Amphibious" }]);
+  assert.deepEqual(lie, [{ id: "name" }, { text: "Traits: Amphibious, Beast", trait: "Amphibious" }]);
 });
 t("a critical failure on a known section tells no new lie and says so (review 0.1.0)", () => {
   let card = A(newCard({}), { key: "bo", name: "Bo", sec: "weaknesses", degree: D.S }).card;
@@ -354,7 +354,7 @@ t("0.2.1: the words beside a number: skills, speed, AC, saves", async () => {
   assert.deepEqual((await readFacts(a)).skills[0], { label: "Athletics", mod: 6, special: [{ label: "to Swim", mod: 8 }] });
   /* a lie about skills keeps the words and moves every number; the AC's and speed's own words would tell the truth beside it */
   const S2 = buildSections(await readFacts(a));
-  assert.equal(lieLines(newCard({}), S2.find(s => s.key === "skills"), facts, () => 0).find(l => /Skills/.test(l.text ?? "")).text, "Skills: Athletics +3 (+5 to Swim), Crafting +8 (Repair only)");
+  assert.equal(lieLines(newCard({}), S2.find(s => s.key === "skills"), facts, () => 0).find(l => /Skills/.test(l.text ?? "")).text, "Skills: Athletics +3 (+5 to Swim), Crafting +8");
   assert.equal(lieLines(newCard({}), S2.find(s => s.key === "senses"), facts, () => 0).find(l => /Speed/.test(l.text ?? "")).text, "Speed 15 feet");
   assert.equal(lieLines(newCard({}), S2.find(s => s.key === "defences"), facts, () => 0).find(l => /AC/.test(l.text ?? "")).text.split(";")[0], "AC 21");
   /* only words, no speed: nothing to lie about */
@@ -375,7 +375,7 @@ t("RK-20 and RKS-5: text is parsed, the GM's secrets left out, and cut at a sent
   assert.equal(unlink("@Check[reflex|dc:24|basic] and @Damage[2d6[persistent,fire],1d4[cold]]"), "DC 24 Reflex (basic) and 2d6 persistent fire plus 1d4 cold");
   assert.equal(unlink("@Check[type:fortitude|dc:20] or @Check[will|dc:resolve(@actor.level)]"), "DC 20 Fortitude or Will");
   assert.equal(unlink("broken @Damage[2d6"), "broken @Damage[2d6");
-  assert.equal(unlink("takes @Damage[2d6[fire]] damage (@Check[reflex|dc:24|basic:true] save) in a @Template[cone|distance:30]; @UUID[Compendium.a.b] [[/r 1d4 #x]]"), "takes 2d6 fire damage (DC 24 Reflex (basic) save) in a 30-foot cone; 1d4");
+  assert.equal(unlink("takes @Damage[2d6[fire]] damage (@Check[reflex|dc:24|basic:true] save) in a @Template[cone|distance:30]; @UUID[Compendium.a.b] [[/r 1d4 #x]]"), "takes 2d6 fire damage (DC 24 Reflex (basic) save) in a 30-foot cone; b 1d4");
   const long = `${"A sentence here. ".repeat(40)}`;
   const cut = cutText(long, 600);
   assert.ok(cut.length <= 602 && cut.endsWith("…") && /\. …$/.test(cut), cut.slice(-20));
@@ -500,6 +500,100 @@ function npc({ melee = [], skills = {}, sourceSkills = {}, entries = [], spells 
     items: { find: () => null, get: () => null },
   };
 }
+
+/* ---- 0.2.2: the full bug check ---- */
+const NOW = await import("../../scripts/rules.mjs"), FX = await import("../../scripts/facts.mjs"), ST = await import("../../scripts/store.mjs");
+t("0.2.2: the card leaves out what an effect lent the creature, and drained's lower maximum", async () => {
+  const eff = { id: "e1", type: "effect", name: "Spell Effect: Resist Energy (Fire)", slug: "spell-effect-resist-energy", system: { rules: [{ key: "ActorTraits", add: ["fire"] }, { key: "CreatureSize", value: "large" }] } };
+  const a = npc();
+  a.items = Object.assign([eff], { get: id => [eff].find(i => i.id === id) });
+  a._source.system = { traits: { value: ["goblin"], size: { value: "sm" } }, skills: {}, attributes: { resistances: [{ type: "cold", value: 2 }], speed: { value: 25, otherSpeeds: [] } }, perception: { senses: [{ type: "low-light-vision" }] } };
+  a.system.traits = { value: ["goblin", "fire"], size: { value: "lg" } };
+  a.system.attributes.hp = { max: 14, modifiers: [{ slug: "drained", modifier: -6, enabled: true }] };
+  a.system.movement = { speeds: { land: { value: 40, source: "Resist Energy" }, fly: { value: 30, source: "Resist Energy" }, swim: { value: 15 } } };
+  a.system.perception.senses = [{ type: "low-light-vision", label: "low-light vision" }, { type: "darkvision", label: "darkvision", source: eff.name }];
+  a.attributes = { resistances: [{ type: "fire", value: 5, label: "fire 5", source: eff.name }, { type: "cold", value: 10, label: "cold 10", source: eff.name }, { type: "acid", value: 3, label: "acid 3", source: "Slimy Hide" }] };
+  const was = CONFIG.PF2E.conditionTypes; CONFIG.PF2E.conditionTypes = { ...was, drained: "x" };
+  const f = await FX.readFacts(a, { enrich: false }); CONFIG.PF2E.conditionTypes = was;
+  assert.deepEqual(f.resistances.map(r => r.label), ["cold 2", "acid 3"]);
+  assert.deepEqual(f.senses, ["low-light vision"]); assert.deepEqual(f.speeds, ["25 feet", "swim 15 feet"]);
+  assert.deepEqual(f.traits, ["goblin"]); assert.equal(f.hp, 20);
+  /* its own ability gives the same things: PF2e names only the effect, and they stay */
+  const own = [eff, { id: "o1", type: "action", name: "Fiery", system: { rules: [{ key: "Resistance", type: ["fire"], value: 4 }, { key: "BaseSpeed", selector: "fly", value: 20 }, { key: "Sense", selector: "darkvision" }, { key: "ActorTraits", add: ["fire"] }] } }];
+  a.items = Object.assign(own, { get: id => own.find(i => i.id === id) });
+  const g = await FX.readFacts(a, { enrich: false });
+  assert.deepEqual(g.resistances.map(r => r.label), ["fire 4", "cold 2", "acid 3"]); assert.deepEqual(g.speeds, ["25 feet", "fly 20 feet", "swim 15 feet"]);
+  assert.deepEqual(g.senses, ["low-light vision", "darkvision"]); assert.deepEqual(g.traits, ["goblin", "fire"]);
+});
+t("0.2.2: shared texts and links with no words of their own are kept in words", () => {
+  const was = game.i18n.localize; game.i18n.localize = k => (k === "X.Grab" ? "<p>It grabs you.</p><p>See @UUID[Compendium.pf2e.conditionitems.Item.Grabbed].</p>" : k);
+  try { assert.equal(FX.unlink(FX.plain(FX.localized("<p>@Localize[X.Grab]</p>"))), "It grabs you. See Grabbed."); assert.equal(FX.localized("@Localize[X.None]"), ""); }
+  finally { game.i18n.localize = was; }
+});
+t("0.2.2: a lie is never one of the creature's own true lines", () => {
+  const card = NOW.newCard({ name: "x" });
+  const facts = { level: 5, weaknesses: [{ type: "fire", value: 8, invertible: true }], resistances: [{ type: "fire", value: 8, invertible: true }], immunities: [] };
+  for (let i = 0; i < 40; i++) for (const key of ["weaknesses", "resistances"]) assert.ok(!/fire/.test(NOW.lieLines(card, { key, lines: [] }, facts)[0].text));
+  const say = (key, l) => NOW.lieLines(card, { key, lines: [l] }, {})[0].text;
+  assert.equal(say("senses", { id: "speed", data: { speeds: ["5 feet"] } }), "Speed 15 feet");
+  assert.equal(say("senses", { id: "speed", data: { speeds: ["25 feet"] } }), "Speed 15 feet");
+  assert.equal(say("defences", { id: "hp", data: { hp: 1 } }), "HP 5");
+  assert.match(say("defences", { id: "ac", data: { ac: 1, saves: {} } }), /^AC 4/);
+});
+t("0.2.2: with the other section known whole, a lie is still made up (a section known whole says yes to any line)", () => {
+  const facts = { level: 1, weaknesses: [], resistances: [{ type: "cold", value: 2, invertible: true }], immunities: [] };
+  const S = [{ key: "weaknesses", lines: [] }, { key: "resistances", lines: [{ id: "r-cold", text: "Resistance: cold 2" }] }];
+  const c = NOW.newCard({ name: "x" }); c.identified = true; c.known.resistances = "all";
+  const r = NOW.applyAttempt(c, S, facts, { key: "h", name: "Ash", sec: "weaknesses", degree: 0, now: 0 });
+  assert.equal(r.outcome.truthful, false); assert.match(r.card.lies.weaknesses.lines[0].text, /^Weakness: (?!cold)/);
+});
+t("0.2.2: a second lie differs from the one struck through, which stays struck; with nothing else to say, nothing comes to mind", () => {
+  const S = [{ key: "defences", lines: [{ id: "hp", text: "HP 90", data: { hp: 90 } }] }, { key: "abilities", lines: [{ id: "a-x", text: "X" }] }];
+  let c = NOW.newCard({ name: "x" }); c.identified = true;
+  const seen = [];
+  for (const who of ["a", "b", "c"]) {
+    c = NOW.applyAttempt(c, S, {}, { key: who, name: who, sec: "defences", degree: 0, now: 0 }).card;
+    seen.push(c.lies.defences.lines[0].text); assert.equal(NOW.sectionView(c, S[0]).wrong?.length ?? 0, seen.length - 1);
+    c.lies.defences.wrong = true;
+  }
+  for (const [key, line, facts] of [["senses", { id: "speed", text: "Speed 25 feet", data: { speeds: ["25 feet"] } }], ["senses", { id: "speed", text: "", data: { speeds: ["25 feet", "fly 40 feet"] } }], ["defences", { id: "hp", text: "HP 2", data: { hp: 2 } }], ["identity", { id: "traits", text: "Traits: Beast", data: { traits: ["Beast"] } }, { falseTraits: ["Aquatic", "Fire"] }]]) {
+    let c = NOW.newCard({ name: "x" }); c.identified = true; const said = [];
+    for (const who of ["a", "b", "c", "d"]) { const r = NOW.applyAttempt(c, [{ key, lines: [line] }], facts ?? {}, { key: who, name: who, sec: key, degree: 0, now: 0 }); c = r.card; if (r.outcome.kind === "lie" && !r.outcome.truthful && !r.outcome.repeat) { said.push(c.lies[key].lines[0].text); c.lies[key].wrong = true; } }
+    assert.equal(new Set(said).size, said.length, said.join(" / ")); assert.ok(!said.includes(line.text)); assert.ok(said.length >= 2);
+  }
+  assert.equal(new Set(seen).size, 3); assert.equal(NOW.sectionView(c, S[0]).wrong.length, 3);
+  let r = NOW.applyAttempt(c, S, {}, { key: "d", name: "d", sec: "abilities", degree: 0, now: 0 }); assert.equal(r.outcome.kind, "lie"); r.card.lies.abilities.wrong = true;
+  r = NOW.applyAttempt(r.card, S, {}, { key: "e", name: "e", sec: "abilities", degree: 0, now: 0 });
+  assert.equal(r.outcome.kind, "nothing"); assert.equal(r.card.chars.e.crit, true); assert.equal(r.card.lies.abilities.wrong, true);
+});
+t("0.2.2: a learned line the creature no longer has doesn't count as known; no creature-type trait still leaves skills; no vision is said", async () => {
+  const c = NOW.newCard({ name: "x" }); c.known.weaknesses = ["w-fire"];
+  assert.equal(NOW.partyState(c, "weaknesses", 1, [{ id: "w-cold" }]), "hidden");
+  assert.equal(ST.recallSkills({ identificationDCs: { skills: [], standard: { dc: 15 } } }).length, 7); assert.deepEqual(ST.recallSkills({ identificationDCs: { skills: ["nature"] } }), ["nature"]); assert.deepEqual(ST.recallSkills({}), []);
+  const a = npc(); a.system.perception = { mod: 3, vision: false, senses: [] }; assert.equal((await FX.readFacts(a, { enrich: false })).senses.length, 1);
+});
+t("0.2.2: Lore added to a card the party knows whole waits to be learned; a reworded line stays known", () => {
+  const c = NOW.newCard({ name: "x" }); c.known.lore = "all"; c.lore = "Old one\nOld two";
+  NOW.setLoreText(c, "Old one\nOld two, reworded"); assert.equal(c.known.lore, "all");
+  NOW.setLoreText(c, "Old one\nOld two, reworded\nA new secret"); assert.equal(c.known.lore.length, 2);
+  NOW.setLoreText(c, "Old one, better\nOld two, reworded\nA new secret"); assert.equal(c.known.lore.length, 2);
+  const h = NOW.newCard({ name: "h" }); h.lore = "It fers fire"; h.known.lore = [textKey("It fers fire")].map(k => `l-${k}`); h.lies.lore = { lines: [{ id: h.known.lore[0] }], wrong: false }; NOW.setLoreText(h, "It fears fire");
+  assert.equal(h.lies.lore.lines[0].id, `l-${textKey("It fears fire")}`); assert.deepEqual(h.known.lore, [h.lies.lore.lines[0].id]);
+  const e = NOW.newCard({ name: "y" }); e.known.lore = "all"; NOW.setLoreText(e, "First line"); assert.equal(e.known.lore, undefined);
+  const g = NOW.newCard({ name: "z" }); g.known.lore = "all"; g.lore = "a\nb"; NOW.setLoreText(g, "a"); assert.equal(g.known.lore, "all");
+});
+t("0.2.2: a clock set back doesn't stretch a rest", async () => {
+  const c = NOW.newCard({ name: "x" }); c.chars.h = { failAt: 90000, lastAt: 90000, tries: 1 }; resetSettings({ k: c });
+  game.time.worldTime = 1000; await ST.onClockBack();
+  try { assert.equal(NOW.charState(cards().k, "h", 1000).restLeft, 600); assert.equal(NOW.charState(cards().k, "h", 1600).resting, false); }
+  finally { game.time.worldTime = 0; }
+});
+t("0.2.2: Hide takes a lie away with the section", async () => {
+  const g = goblin("gwh", "Goblin Warrior"); uuids.set(g.uuid, g); uuids.set(SRC, { name: "Goblin Warrior" });
+  const c = NOW.newCard({ name: "Goblin Warrior", ref: g.uuid }); c.known.weaknesses = ["w-cold"]; c.lies.weaknesses = { lines: [{ text: "Weakness: fire 5", type: "fire" }], by: "Ash", wrong: false }; resetSettings({ [KEY]: c });
+  await ST.handleEdit({ op: "hide", kind: KEY, sec: "weaknesses" });
+  assert.equal(NOW.partyState(cards()[KEY], "weaknesses"), "hidden"); assert.equal(cards()[KEY].lies.weaknesses, undefined);
+});
 
 for (const [name, f] of tests) {
   try { await f(); n++; } catch (e) { failed.push(name); console.error(`FAIL: ${name}\n`, e); }

@@ -15,11 +15,13 @@ const traitLabel = t => loc(CONFIG.PF2E.creatureTraits?.[t] ?? CONFIG.PF2E.npcAt
 export const plain = html => {
   const doc = new DOMParser().parseFromString(String(html ?? ""), "text/html");
   for (const x of doc.querySelectorAll(".secret")) x.remove();
+  /* textContent puts nothing between two blocks ("</p><p>" with no space typed reads "reach.Critical Success"): a space at each block's end (0.2.2) */
+  for (const x of doc.querySelectorAll("p, li, br, hr, div, h1, h2, h3, h4, h5, h6, tr, td, th, dt, dd")) x.after(" ");
   return (doc.body?.textContent ?? "").replace(/\s+/g, " ").trim();
 };
 /* PF2e's text links as words, for text read without enriching: a label wins ("@UUID[...]{Grab}" -> "Grab");
  * otherwise "@Damage[2d6[fire]]" -> "2d6 fire", "@Check[reflex|dc:24]" -> "DC 24 Reflex",
- * "@Template[cone|distance:30]" -> "30-foot cone", "[[/r 1d6]]" -> "1d6", a bare "@UUID[...]" -> "".
+ * "@Template[cone|distance:30]" -> "30-foot cone", "[[/r 1d6]]" -> "1d6", a bare "@UUID[...]" -> the linked thing's name.
  * Brackets nest (a damage type inside a formula). */
 const cap = w => (w ? w[0].toUpperCase() + w.slice(1) : w);
 function linkWords(kind, body) {
@@ -29,7 +31,16 @@ function linkWords(kind, body) {
   /* a DC that is a formula (resolve(...), @actor.level) is left out rather than printed raw */
   if (kind === "Check") return [/^\d+$/.test(opt.dc ?? "") ? `DC ${opt.dc}` : "", head.replace(/^type:/, "").split(/[,\s]+/).map(cap).join(" or "), opt.basic === "true" ? "(basic)" : ""].filter(Boolean).join(" ");
   if (kind === "Template") return `${opt.distance ? `${opt.distance}-foot ` : ""}${head.replace(/^type:/, "")}`.trim();
+  /* a link with no words of its own shows the linked thing's name, as PF2e does; left out, "swap out  and ." (0.2.2) */
+  if (kind === "UUID") { const last = head.split(".").pop() ?? ""; return globalThis.fromUuidSync?.(head, { strict: false })?.name ?? (/^[A-Za-z0-9]{16}$/.test(last) ? "" : last); }
   return "";
+}
+/* PF2e's shared texts ("@Localize[PF2E.NPC.Abilities.Glossary.Grab]", most of a creature's common abilities) put in place, links inside them
+ * included, for text read without enriching: left as a link, the words kept on the card were empty (0.2.2) */
+export function localized(html) {
+  let t = String(html ?? "");
+  for (let n = 0; n < 3 && t.includes("@Localize["); n++) t = t.replace(/@Localize\[([^\]]*)\]/g, (m, k) => { const w = game.i18n.localize(k.trim()); return w === k.trim() ? "" : w; });
+  return t;
 }
 export function unlink(t) {
   t = String(t ?? "");
@@ -91,6 +102,62 @@ export function tempPart(stat, actor) {
   return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
 }
 
+/* What an effect or condition on the creature has given it for now (a spell's fire resistance, darkvision, a fly Speed, a trait, a size) is
+ * taken back out too (0.2.2): PF2e writes each into the creature's own lists, naming the item it came from (`source`). `lent(x)`: x came
+ * from an effect. A value of its own that an effect has raised goes back to the typed one. A trait and a size name no source, so the
+ * effects' own rules are read. */
+export function lentBy(actor) {
+  const isEffect = i => i.type === "effect" || i.type === "condition";
+  const all = actor?.items?.filter?.(() => true) ?? [];
+  const effects = all.filter(isEffect), others = all.filter(i => !isEffect(i));
+  const rulesOf = list => list.flatMap(i => (i.rules?.length ? i.rules : i.system?.rules) ?? []).filter(r => r && !r.ignored);
+  const short = n => String(n).replace(/^[^:]+:\s*/, "").replace(/\s*\(.*\)$/, "");
+  const rules = rulesOf(effects), ownRules = rulesOf(others);
+  /* an effect is known by its name, its short name or its rule's own label; a name one of the creature's own abilities has too says nothing */
+  const names = new Set([...effects.flatMap(i => (i.name ? [i.name, short(i.name)] : [])), ...rules.map(r => r.label).filter(Boolean)]);
+  for (const i of others) if (i.name) names.delete(i.name);
+  const src = actor?._source?.system ?? {};
+  const lent = x => !!x?.source && names.has(x.source);
+  const has = (v, t) => (Array.isArray(v) ? v.includes(t) : v === t);
+  /* PF2e names only the last item that gave a type, so an entry named for an effect may still be the creature's own: typed on its sheet, or
+   * given by an ability of its own. The highest of those; an ability's worked-out value ("@actor.level") can't be read here, so the shown
+   * one stays. Undefined: only the effect gives it. */
+  const best = (typed, given, shown) => {
+    if (given.some(v => !Number.isFinite(Number(v)))) return shown;
+    const vals = [...typed, ...given].map(Number).filter(Number.isFinite);
+    return vals.length ? Math.max(...vals) : undefined;
+  };
+  const same = (a, b) => a.type === b.type && JSON.stringify(a.exceptions ?? []) === JSON.stringify(b.exceptions ?? []);
+  const KEY = { weaknesses: "Weakness", resistances: "Resistance", immunities: "Immunity" };
+  const relabel = (label, from, to) => (label && from != null && to != null ? String(label).replace(new RegExp(`\\b${from}\\b`), String(to)) : label);
+  return {
+    /* weaknesses, resistances, immunities */
+    iwr: (key, list) => (list ?? []).flatMap(x => {
+      if (!lent(x)) return [x];
+      const typed = (src.attributes?.[key] ?? []).filter(o => same(o, x)), given = ownRules.filter(r => r.key === KEY[key] && has(r.type, x.type));
+      if (key === "immunities") return typed.length || given.length ? [x] : [];
+      const value = best(typed.map(o => o.value), given.map(r => r.value), x.value);
+      return value === undefined ? [] : [{ type: x.type, value, label: relabel(x.label, x.value, value), typeLabel: x.typeLabel }];
+    }),
+    senses: list => (list ?? []).flatMap(x => {
+      if (!lent(x) || ownRules.some(r => r.key === "Sense" && r.selector === x.type)) return [x];
+      const typed = (src.perception?.senses ?? []).find(o => o.type === x.type);
+      return typed ? [{ type: x.type, label: relabel(x.label, x.range, typed.range) }] : [];
+    }),
+    speed: (k, v) => {
+      if (!lent(v)) return v.value;
+      const s = src.attributes?.speed ?? {}, typed = k === "land" ? s.value : (s.otherSpeeds ?? []).find(o => o.type === k)?.value;
+      return best(typed ? [typed] : [], ownRules.filter(r => r.key === "BaseSpeed" && String(r.selector).replace(/-speed$/, "") === k).map(r => r.value), v.value) ?? 0;
+    },
+    traits: list => {
+      const added = new Set(rules.filter(r => r.key === "ActorTraits").flatMap(r => r.add ?? []));
+      const mine = new Set([...(src.traits?.value ?? []), ...ownRules.filter(r => r.key === "ActorTraits").flatMap(r => r.add ?? [])]);
+      return list.filter(t => !added.has(t) || mine.has(t));
+    },
+    size: v => (rules.some(r => r.key === "CreatureSize") && !ownRules.some(r => r.key === "CreatureSize") ? src.traits?.size?.value ?? v : v),
+  };
+}
+
 /* What the party has learned is told in exact numbers (rk-4), but PF2e takes the DCs out of a creature's text on a player's page unless its
  * "Show DCs" setting is on: each check link says that its DC is for everyone, unless its author kept it for the GM; an action link
  * (`[[/act escape dc=20]]`) can't say so, so there the DC follows as plain words. `hidden`: this page's PF2e would take them out. (0.2.1) */
@@ -117,13 +184,15 @@ function actionsWord(item) {
   return null;
 }
 
-function speedsOf(actor, steady) {
+function speedsOf(actor, steady, own) {
   const sp = actor.system.movement?.speeds;
   const out = [];
   if (sp) {
     for (const [k, v] of Object.entries(sp)) {
       if (!v || k === "travel" || !v.value) continue;
-      const n = Math.max(5, steady(v, v.value));   /* a creature slowed by a spell shows its own speed (RK-9) */
+      const base = own.speed(k, v);
+      if (!base) continue;   /* a Speed only a spell gives it */
+      const n = Math.max(5, base === v.value ? steady(v, base) : base);   /* a creature slowed by a spell shows its own speed (RK-9) */
       out.push(k === "land" ? `${n} feet` : `${k} ${n} feet`);
     }
     return out;
@@ -178,16 +247,19 @@ const besides = t => {
  * ids, the text and the numbers, RK-18); their plain text (`desc`) is still read. */
 export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = {}) {
   const s = actor.system;
+  const own_ = lentBy(actor);
+  /* an elite or weak creature's DCs and damage are only adjusted when its text is enriched (traps doc), so its words are always read that way (0.2.2) */
+  const adjusted = !!(actor.isElite || actor.isWeak || s.attributes?.adjustment);
   const steady = (stat, v) => (v == null ? v : Number(v) - tempPart(stat, actor));
-  const traits = [...(s.traits?.value ?? [])];
+  const traits = own_.traits([...(s.traits?.value ?? [])]);
   const weakT = CONFIG.PF2E.weaknessTypes ?? {}, resT = CONFIG.PF2E.resistanceTypes ?? {};
   const attrs = actor.attributes ?? s.attributes ?? {};
   const items = actor.itemTypes ?? {};
   const actions = items.action ?? [];
   const described = await Promise.all(actions.map(async a => {
     const raw = a.system.description?.value ?? "";
-    const html = doEnrich ? await enrich(raw, actor) : "";
-    return { a, html, desc: cutText(doEnrich ? plain(html) : unlink(plain(raw)), 1500) };
+    const html = doEnrich || adjusted ? await enrich(raw, actor) : "";
+    return { a, html: doEnrich ? html : "", desc: cutText(html ? plain(html) : unlink(plain(localized(raw))), 1500) };
   }));
   const abilities = [], reactions = [];
   for (const { a, html, desc } of described) {
@@ -233,7 +305,8 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
     spells.push({ name: "Rituals", dc: Number(s.spellcasting?.rituals?.dc) || null, attack: null, ranks: [...byRank.keys()].sort((a, b) => b - a).map(r => ({ label: ordinal(r), spells: tally(byRank.get(r)) })) });
   }
   const per = actor.perception ?? null;
-  const senses = (s.perception?.senses ?? []).map(x => x.label ?? x.type).filter(Boolean);
+  const senses = own_.senses(s.perception?.senses).map(x => x.label ?? x.type).filter(Boolean);
+  if (s.perception?.vision === false) senses.unshift(loc("PF2E.Actor.Creature.Sense.NoVision").toLowerCase()); /* as its stat block says (0.2.2) */
   if (s.perception?.details) senses.push(plain(s.perception.details));
   /* the creature's own skills and its Lores (RK-7: an NPC's Lore is a lore item, only in the prepared
    * `actor.skills`, with `lore: true`, read live 2026-12-18); untrained skills PF2e adds are left out */
@@ -256,25 +329,25 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
   if (s.details?.languages?.details) langs.push(plain(s.details.languages.details));
   /* enriched first: PF2e's notes carry links (@UUID[...]) that read as raw text otherwise (seen live 0.1.0) */
   const notes = s.details?.publicNotes;
-  const about = cutText(doEnrich ? plain(await enrich(notes, actor)) : unlink(plain(notes)), 600);
+  const about = cutText(doEnrich ? plain(await enrich(notes, actor)) : unlink(plain(localized(notes))), 600);
   return {
     name: actor.name, level: actor.level ?? s.details?.level?.value ?? 0, hazard: actor.type === "hazard",
-    size: loc(CONFIG.PF2E.actorSizes?.[s.traits?.size?.value]) || "",
+    size: loc(CONFIG.PF2E.actorSizes?.[own_.size(s.traits?.size?.value)]) || "",
     rarity: s.traits?.rarity ?? "common",
     types: traits.filter(t => CREATURE_TYPES.includes(t)).map(traitLabel),
     traits: traits.map(traitLabel),
     falseTraits: FALSE_TRAITS.filter(t => !traits.includes(t)).map(traitLabel),
     about,
-    ac: steady(actor.armorClass, s.attributes?.ac?.value), hp: s.attributes?.hp?.max, hpDetails: s.attributes?.hp?.details ?? "", hardness: s.attributes?.hardness?.value ?? 0,
+    ac: steady(actor.armorClass, s.attributes?.ac?.value), hp: steady(s.attributes?.hp, s.attributes?.hp?.max), /* drained lowers PF2e's maximum: a modifier on it (0.2.2) */ hpDetails: s.attributes?.hp?.details ?? "", hardness: s.attributes?.hardness?.value ?? 0,
     saves: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, actor.saves?.[k] ? steady(actor.saves[k], actor.saves[k].mod) : null]).filter(([, v]) => v != null)),
     acNote: besides(source.attributes?.ac?.details ?? s.attributes?.ac?.details),
     saveNotes: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, besides((source.saves?.[k] ?? s.saves?.[k])?.saveDetail)]).filter(([, v]) => v)),
     allSaves: s.attributes?.allSaves?.value ?? "",
-    weaknesses: (attrs.weaknesses ?? []).map(w => ({ type: w.type, value: w.value, label: w.label ?? `${w.type} ${w.value}`, typeLabel: w.typeLabel ?? w.type, invertible: w.type in resT })),
-    resistances: (attrs.resistances ?? []).map(r => ({ type: r.type, value: r.value, label: r.label ?? `${r.type} ${r.value}`, typeLabel: r.typeLabel ?? r.type, invertible: r.type in weakT })),
-    immunities: (attrs.immunities ?? []).map(i => ({ type: i.type, label: i.label ?? i.type, typeLabel: i.typeLabel ?? i.type, invertible: i.type in weakT })),
+    weaknesses: own_.iwr("weaknesses", attrs.weaknesses).map(w => ({ type: w.type, value: w.value, label: w.label ?? `${w.type} ${w.value}`, typeLabel: w.typeLabel ?? w.type, invertible: w.type in resT })),
+    resistances: own_.iwr("resistances", attrs.resistances).map(r => ({ type: r.type, value: r.value, label: r.label ?? `${r.type} ${r.value}`, typeLabel: r.typeLabel ?? r.type, invertible: r.type in weakT })),
+    immunities: own_.iwr("immunities", attrs.immunities).map(i => ({ type: i.type, label: i.label ?? i.type, typeLabel: i.typeLabel ?? i.type, invertible: i.type in weakT })),
     abilities, reactions, attacks, spells,
-    perception: per ? steady(per, per.mod) : s.perception?.mod ?? null, senses, speeds: speedsOf(actor, steady),
+    perception: per ? steady(per, per.mod) : s.perception?.mod ?? null, senses, speeds: speedsOf(actor, steady, own_),
     speedNote: besides(source.attributes?.speed?.details ?? s.attributes?.speed?.details),
     skills, languages: langs,
     lore: String(lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean),

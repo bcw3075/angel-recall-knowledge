@@ -1,7 +1,7 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, migrateCards, CARD_VERSION, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 
@@ -117,6 +117,13 @@ function mutate(fn) {
   return run;
 }
 
+/* the world clock went back (or was back at the world's start): on the active GM's page only */
+export async function onClockBack() {
+  const now = game.time.worldTime;
+  if (!isActiveGM() || !clockSetBack(foundry.utils.deepClone(cards()), now)) return;
+  await mutate(async all => ({ write: clockSetBack(all, now) }));
+}
+
 /* ---- DCs ---- */
 export function baseDC(target, loreEase) {
   const ids = target?.identificationDCs;
@@ -124,7 +131,10 @@ export function baseDC(target, loreEase) {
   if (loreEase) { const l = ids.lore ?? []; return (loreEase === "very-easy" ? l[1] : l[0])?.dc ?? null; }
   return ids.standard?.dc ?? null;
 }
-export const recallSkills = target => [...(target?.identificationDCs?.skills ?? [])];
+/* A creature with no creature-type trait (a troll that is only "giant, troll") names no skill in PF2e, so nobody could ask with one: every
+ * skill Recall Knowledge has, at its normal DC (0.2.2). */
+export const RECALL_SKILLS = ["arcana", "crafting", "medicine", "nature", "occultism", "religion", "society"];
+export const recallSkills = target => { const s = target?.identificationDCs?.skills ?? []; return target?.identificationDCs && !s.length ? [...RECALL_SKILLS] : [...s]; };
 
 export function assuranceSkills(actor) {
   return (actor?.itemTypes?.feat ?? []).filter(f => f.slug === "assurance").map(f => f.flags?.pf2e?.rulesSelections?.assurance).filter(Boolean);
@@ -206,13 +216,15 @@ export async function handleAttempt(data, user) {
   const key = charKey(roller);
   /* the creature is read before the one write queue, without enriching its descriptions (RK-18) */
   const facts = await readFacts(target, { lore: cardOf(kind)?.lore ?? "", enrich: false });
+  const had = !!cardOf(kind);
   const pick = await prefer(cardOf(kind) ?? {}, target);
   const preferIt = pick.take;
   /* the words kept on the card come from the creature it is named after (the 0.2.0 review's finding 7) */
   const seenFacts = preferIt ? facts : await readFacts(pick.old, { lore: cardOf(kind)?.lore ?? "", enrich: false });
   const r = await mutate(async all => {
+    const made = !had && all[kind] ? await prefer(all[kind], target) : null;   /* another try made the card while this one was read */
     const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
-    if (preferIt) { card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img; }
+    if (made ? made.take : preferIt) { card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img; }
     card.src = sourceOf(target) || card.src || "";
     const st = charState(card, key, now);
     const dc = dcFor(base, st.step);
@@ -245,7 +257,7 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
     flags,
   });
   const stat = roller.skills?.[slug]?.label ?? slug;
-  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: o.repeat ? `a critical failure on ${sectionName(o.sec)}, which the party already knows or already holds a lie about: nothing changed (shown to the party like a success)` : o.truthful ? `a critical failure on ${sectionName(o.sec)}, but there was nothing false to say: the party was told the truth (shown like a success); critical-failure lock until you Unlock` : `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
+  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: o.repeat ? `a critical failure on ${sectionName(o.sec)}, which the party already knows or already holds a lie about: nothing changed (shown to the party like a success)` : o.truthful ? `a critical failure on ${sectionName(o.sec)}, but there was nothing false to say: the party was told the truth (shown like a success); critical-failure lock until you Unlock` : `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: o.noLie ? "nothing (a critical failure, and the last lie there has already turned out wrong); critical-failure lock until you Unlock" : degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
   const lie = o.kind === "lie" && !o.repeat ? card.lies?.[o.sec] : null;
   const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable" : "";
   await ChatMessage.implementation.create({
@@ -289,7 +301,8 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   if ((op === "show" || op === "showAll") && !actor) return { ok: false, text: "This creature's sheet can't be read here, so there is nothing to show." };
   if (actor) await settleKind(actor);
   const lore = op === "setLore" ? String(text ?? "").slice(0, 8000) : cardOf(kind)?.lore ?? "";
-  const facts = actor ? await readFacts(actor, { lore, enrich: false }) : null;
+  const pick = actor && cardOf(kind) ? await prefer(cardOf(kind), actor) : { take: true };   /* the words kept are the creature's it is named after, as for a try (0.2.2) */
+  const facts = actor ? await readFacts(pick.take ? actor : pick.old, { lore, enrich: false }) : null;
   return mutate(async all => {
     if (!all[kind] && !actor) return { write: false, ok: false, text: "That creature's card can't be found." };
     const card = (all[kind] ??= { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) });
@@ -302,8 +315,8 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
     else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; }
     /* a creature the party already knows well: every section at once */
     else if (op === "showAll") { for (const k of SECTION_KEYS) { card.known[k] = "all"; if (card.lies?.[k]) card.lies[k].wrong = true; } card.identified = true; }
-    else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; if (sec === "identity") card.identified = false; }
-    else if (op === "setLore") card.lore = lore;
+    else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; delete card.lies?.[sec]; /* a lie there, believed or struck through, would still show (0.2.2) */ if (sec === "identity") card.identified = false; }
+    else if (op === "setLore") setLoreText(card, lore);
     else if (["unlock", "endRest", "resetTries", "clearLie", "show", "hide"].includes(op)) { /* nothing to change (already so): still a fine answer */ }
     if (facts) {
       const sections = buildSections(facts);

@@ -33,6 +33,7 @@ import { charState, dcFor } from "./rules.mjs";
 import { sectionName } from "./sections.mjs";
 
 let pending = null;            /* player side: the one request this page waits on */
+let own = null;                /* GM side: this page's own question */
 const open = new Map();        /* GM side: requestId -> { senderId, close } */
 
 function prompt({ charName, loreLabel, section, targetName, img, easy, veryEasy }) {
@@ -42,7 +43,7 @@ function prompt({ charName, loreLabel, section, targetName, img, easy, veryEasy 
     id: `${ID}-lore-${foundry.utils.randomID()}`,
     window: { title: "Recall Knowledge: a Lore", icon: "fa-solid fa-book" },
     classes: [ID, `${ID}-lore`],
-    content: `<div class="${ID}-lore-body">${img ? `<img src="${esc(img)}" alt="">` : ""}<p><b>${esc(charName)}</b> wants to use <b>${esc(loreLabel)}</b> to recall the ${esc(section.toLowerCase())} of <b>${esc(targetName)}</b>. Does it apply?</p></div>`,
+    content: `<div class="${ID}-lore-body">${img ? `<img src="${esc(img)}" alt="">` : ""}<p><b>${esc(charName)}</b> wants to use <b>${esc(loreLabel)}</b> to recall ${section === sectionName("identity") ? `what <b>${esc(targetName)}</b> is` : `the ${esc(section.toLowerCase())} of <b>${esc(targetName)}</b>`}. Does it apply?</p></div>`,
     buttons: [
       { action: "declined", label: "No" },
       { action: "easy", label: `Easy (DC ${easy})` },
@@ -71,7 +72,12 @@ export async function requestLore({ roller, target, targetUuid, slug, section })
   const requestId = foundry.utils.randomID();
   if (gm.isSelf) {
     if (baseDC(target, "easy") == null) return { decision: "unavailable" };
-    const d = await prompt(promptData({ roller, target, slug, section })).decision;
+    /* Cancel on the card, or closing it, closes this page's own popup too (0.2.2: it did nothing for a GM asking) */
+    cancelLore();
+    const p = prompt(promptData({ roller, target, slug, section })), mine = own = { close: p.close, withdrawn: false };
+    const d = await p.decision;
+    if (own === mine) own = null;
+    if (mine.withdrawn) return { decision: "cancelled" };
     if (d === "easy" || d === "very-easy") grantLore(requestId, { userId: game.user.id, actorUuid: roller.uuid, slug, kind: kindOf(target, true), ease: d });
     return { decision: d, requestId };
   }
@@ -83,6 +89,7 @@ export async function requestLore({ roller, target, targetUuid, slug, section })
 }
 
 export function cancelLore() {
+  if (own) { const o = own; own = null; o.withdrawn = true; o.close(); }
   if (!pending) return;
   game.socket.emit(SOCKET, { type: "loreCancel", requestId: pending.requestId });
   const p = pending; pending = null; clearTimeout(p.timer); p.resolve("cancelled");
