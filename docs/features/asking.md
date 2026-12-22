@@ -36,6 +36,8 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - **A false trait stands in its place in the order** (0.2.2); at the end of a list that is always in order it gave the lie away.
 - **A creature with no creature-type trait** (86 in PF2e's packs, such as trolls that are only "giant, troll") names no skill in PF2e: all seven Recall Knowledge skills are offered at its normal DC (0.2.2, Angel's call: GM Core leaves the skill to the GM).
 - **The clock set back** (0.2.2): a rest or a harder DC still running has as long left as before, and one that had ended stays ended (`onClockBack`); before, a rest lasted until the clock caught up.
+- **The GM's whisper leads with what to say** (0.3.0; `whisperWords`): "Tell them: <the lie>", "Tell them: nothing certain." or "Shown to the party: Defences." (with the creature's name when this try gave it away) in bold, then "Test Hero on Dire Wolf, Defences: Nature 3 (d20 1) vs DC 20, hard: critical failure.", then what follows from it, such as a lie the players now see was wrong. Before, a lie sat in the middle of the third paragraph.
+- **A harder DC is said in GM Core's one word** (0.3.0; `stepWord`): "hard", "very hard", "incredibly hard"; the normal DC says nothing (it read "DC 20 (harder (hard))").
 ## How it works
 - The public line for "What it is" reads "Ash recalls what Hydra is." (the other sections: "Ash recalls Hydra's weaknesses.").
 - The player's page rolls through PF2e's own action (`rollCheck`: its `use` with `message: { create: false }`) and sends the total and the d20 to the active GM's page (`request` with "attempt"), which checks the sender owns the character, the skill fits (or the Lore ruling it granted), works out the DC (`baseDC` plus the step), the degree (`degreeOf`) and the result (`applyAttempt`), writes the card, posts a public line ("Ash recalls Hydra's weaknesses.") and the GM's whisper, and replies with the player's words.
@@ -55,10 +57,10 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-2) {live} Each try posts the public line and a GM-only whisper with skill, total, d20, DC (and step) and degree; a player can't see the whisper.
 - (ak-3) {live} {player} A failure: "can't recall anything certain", the rest message instead of the choices; after 10 minutes of world time the character can try again.
 - (ak-4) {live} A critical failure before identification reads as a failure for the player; the GM tools show the critical-failure lock; a later try reads as a failure; Unlock frees the character.
-- (ak-5) {live} {player} A critical failure after identification shows a lie like a success; a later success crosses it out; the GM's Clear the lie takes it away.
+- (ak-5) {live} {player} A critical failure after identification shows a lie like a success; a later success crosses it out; the GM's Cross the lie out takes it away.
 - (ak-6) {live} {player} A Lore: the GM's popup with No, Easy and Very easy and their DCs; Easy rolls against the easy Lore DC; No tells the player to try another skill.
 - (ak-7) {live} Assurance (a PF2 Test character with Assurance (Occultism)) gives its fixed result with no roll, and the whisper says Assurance.
-- (ak-8) {live} {player} A second and third try show "harder (hard)", "harder (very hard)"; the whisper's DC rises by 2 and 5; after 10 minutes it is back to normal.
+- (ak-8) {live} {player} A second and third try say "this try is hard", "very hard"; the whisper's DC rises by 2 and 5; after 10 minutes it is back to normal.
 - (ak-9) {unit} DCs, degrees, likelihoods, results, locks, rests, follow-ups and lies (the unit tests).
 - (ak-10) {live} The whisper's "Unlock" frees a locked character; "The party rests 10 minutes" ends every rest and step on every card and keeps locks.
 - (ak-11) {live} {player} A Lore question lapses for the player when the GM's page reloads (no endless wait).
@@ -66,6 +68,8 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-13) {live} {player} A try about a token on another scene than the player's is refused; a Lore question about a creature kept off the cards is refused at once.
 - (ak-14) {unit} 0.2.1: lies with notes beside the number (the unit tests).
 
+- (ak-18) {live} 0.3.0: the whisper's first line is what to tell the players (the lie, "nothing certain", or what was shown), then who rolled what against which DC, then what follows from it.
+- (ak-19) {unit} 0.3.0: the whisper's words for every outcome (the unit tests).
 - (ak-15) {live} {player} 0.2.2: two critical failures on one section, the first lie struck through between them: the second reads differently and the first stays struck.
 - (ak-16) {live} 0.2.2: the world clock set back during a rest: the rest has as long left as before.
 - (ak-17) {unit} 0.2.2: lies with the other section known, second lies, tiny numbers, no-type creatures, the clock (the unit tests).

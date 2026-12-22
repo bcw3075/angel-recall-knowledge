@@ -33,7 +33,8 @@ import { SECTION_KEYS, sign, savesText, attackText, acText, speedText, skillsTex
 export const REST_SECONDS = 600;
 /* GM Core: each follow-up is harder; after an incredibly hard one there is nothing more for now. */
 export const STEPS = [["normal", 0], ["hard", 2], ["very-hard", 5], ["incredibly-hard", 10]];
-export const STEP_WORDS = ["normal DC", "harder (hard)", "harder (very hard)", "harder (incredibly hard)"];
+export const STEP_WORDS = ["", "hard", "very hard", "incredibly hard"];   /* GM Core's words; the normal DC has none */
+export const stepWord = step => STEP_WORDS[Math.min(step, STEP_WORDS.length - 1)];
 export const D = { CF: 0, F: 1, S: 2, CS: 3 };
 export const DEGREE_WORDS = ["critical failure", "failure", "success", "critical success"];
 /* A critical success's extra line comes from the best-known section still hidden (GM Core: the
@@ -184,7 +185,7 @@ export function rowsFor(all, isGM, sectionKeys) {
     const partial = states.filter(s => s === "partial").length;
     if (!isGM && known + partial === 0 && !c.identified) return null;
     return { kind, name: isGM || c.identified ? c.name : "Unknown creature", img: c.img, known, partial, tried: Object.keys(c.chars ?? {}).length };
-  }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
 /* ---- the lie (rk-7, rk-11): believable, never contradicting a line the party already knows ---- */
@@ -344,7 +345,7 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
   const counted = () => { ch.tries = st.step + 1; ch.lastAt = now; };
   if (st.crit) { ch.failAt = now; return { card: c, outcome: { kind: "locked", sec } }; }
   if (degree >= D.S) {
-    const identifiedNow = !c.identified;
+    const identifiedNow = !c.identified, believed = SECTION_KEYS.filter(k => activeLie(c, k));
     c.identified = true;
     knowLine(c, "identity", "name");
     c.known[sec] = "all";
@@ -353,7 +354,7 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
     if (degree === D.CS) { bonus = bonusLine(c, sections, sec); if (bonus) knowLine(c, bonus.sec, bonus.id); }
     settleLies(c, now, sections);
     counted();
-    return { card: c, outcome: { kind: "truth", sec, bonus, identifiedNow, degree } };
+    return { card: c, outcome: { kind: "truth", sec, bonus, identifiedNow, exposed: believed.filter(k => !activeLie(c, k)), degree } };
   }
   if (degree === D.F) { ch.failAt = now; return { card: c, outcome: { kind: "nothing", sec, degree } }; }
   /* critical failure */
@@ -387,4 +388,22 @@ export function outcomeWords(o, who, what, sectionName, bonusName) {
   if (o.kind === "exhausted") return `${who} has recalled all they can about ${what} for now.`;
   if (o.kind === "rest") return `${who} needs a rest before trying again.`;
   return `${who} can't recall anything certain about ${what}.`;
+}
+
+/* The GM's whisper about a try: what to say at the table first, then who rolled what, then what follows from it. */
+export function whisperWords({ o, who, target, section, bonus = "", lie = "", stat, total, nat = null, dc, step = 0, degree, loreEase = null, exposed = [] }) {
+  const shown = [section, o.identifiedNow && o.sec !== "identity" ? "the creature's name" : "", bonus ? `one line of ${bonus}` : ""].filter(Boolean);
+  const lead = o.kind === "truth" ? `Shown to the party: ${shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown[0]}.`
+    : o.kind !== "lie" ? "Tell them: nothing certain."
+    : o.repeat ? "Tell them: nothing new."
+    : o.truthful ? `Shown to the party: ${section}.` : `Tell them: ${lie}`;
+  const hard = [stepWord(step), loreEase ? `${loreEase.replace("-", " ")} Lore` : ""].filter(Boolean).join(", ");
+  const roll = `${who} on ${target}, ${section}: ${stat} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc}${hard ? `, ${hard}` : ""}: ${DEGREE_WORDS[degree]}.`;
+  const lock = `${who} is locked out of this creature until you unlock them.`;
+  const note = o.kind === "truth" ? (exposed.length ? `They now see that what they believed about ${exposed.join(" and ")} was wrong.` : "")
+    : o.kind === "locked" ? `${who} is under a critical-failure lock: every try reads as a failure until you unlock them.`
+    : o.kind === "lie" ? (o.repeat ? `The party already knows this section, or already holds a lie about it. They see it as a success. ${lock}` : o.truthful ? `There was nothing false to say, so they were told the truth. ${lock}` : `This is a lie. The party sees it as a success. ${lock}`)
+    : o.noLie ? `The last lie there has already turned out wrong, so no new one was told. ${lock}`
+    : degree === 0 ? `The creature isn't known yet, so no lie was told. ${lock}` : `${who} can try again after resting 10 minutes.`;
+  return { lead, roll, note };
 }

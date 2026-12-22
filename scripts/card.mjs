@@ -1,17 +1,23 @@
 /* The card window: one per kind of creature, the full stat block with every unknown section blurred
- * (rk-2); clicking a section is the question. The right side asks (character, skill, roll) and, for a
- * GM, holds the GM's tools (rk-7, rk-8, rk-11). Players and GMs share the same window class. */
+ * (rk-2); clicking a section is the question. The bar at the bottom asks (character, skill, roll); a GM
+ * also has the GM's tools, folded at the top of the card (rk-7, rk-8, rk-11). Players and GMs share the same window class. */
 import { ID, esc, safeKey } from "./ids.mjs";
 import { readFacts, headOf } from "./facts.mjs";
-import { buildSections, SECTIONS, sectionName, sectionHint } from "./sections.mjs";
-import { newCard, charState, sectionView, partyState, seenSections, lostLines, activeLie, lineKnown, likelihood, dcFor, STEP_WORDS, STEPS, REST_SECONDS } from "./rules.mjs";
+import { buildSections, SECTIONS, SECTION_KEYS, sectionName, sectionHint } from "./sections.mjs";
+import { newCard, charState, sectionView, partyState, seenSections, lostLines, activeLie, lineKnown, likelihood, dcFor, stepWord, REST_SECONDS } from "./rules.mjs";
 import { refreshList } from "./list.mjs";
 import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
 import { requestLore, cancelLore } from "./lore.mjs";
+import { openingPlace, rememberPlace, mapLeft } from "./place.mjs";
 
-const LIKE = { confident: "Confident", uncertain: "Uncertain", unfamiliar: "Unfamiliar" };
+const LIKE = {
+  confident: { like: "Confident", tip: "More likely than not to succeed." },
+  uncertain: { like: "Uncertain", tip: "Can succeed, but more likely not." },
+  unfamiliar: { like: "Unfamiliar", tip: "Untrained, or not likely to succeed." },
+};
 const apps = new Map();   /* kind -> open window */
+let toolsOpen = false;    /* the GM tools stay as the GM left them, from one card to the next */
 
 export function openCards() { return [...apps.values()]; }
 /* `clock`: a redraw for the world clock only happens when what the window shows about rests and
@@ -119,13 +125,14 @@ async function gmRequest(data) {
 
 class CardApp extends foundry.applications.api.ApplicationV2 {
   constructor({ kind, actor, token }) {
-    super({ id: `${ID}-card-${kind}` });
+    super({ id: `${ID}-card-${kind}`, position: openingPlace("card", { left: mapLeft(), top: 48, width: 560, height: 640 }) });
     this.kind = kind; this.actor = actor; this.token = token;
     this.picked = null; this.charId = null; this.choice = null; this.message = null;
     this.busy = false; this.waitingLore = false; this.asPlayer = false; this.facts = null;
+    this.toolsOpen = toolsOpen;
   }
 
-  static DEFAULT_OPTIONS = { classes: [`${ID}-card`], window: { title: "Recall Knowledge", icon: "fa-solid fa-brain", resizable: true }, position: { width: 900, height: 720 } };
+  static DEFAULT_OPTIONS = { classes: [`${ID}-card`], window: { title: "Recall Knowledge", icon: "fa-solid fa-brain", resizable: true }, position: { width: 560, height: 640 } };
 
   get gmView() { return game.user.isGM && !this.asPlayer; }
   /* drawn from what the card kept: its creature's sheet can't be read on this page (RK-3) */
@@ -145,12 +152,14 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       this.loreSeen = card.lore ?? "";
     }
     this.lastClockSig = this.clockSig();
-    return `<div class="rk-wrap">${this.cardHTML(card)}<aside class="rk-side">${this.sideHTML(card)}</aside></div>`;
+    return `<div class="rk-wrap">${this.cardHTML(card)}${this.footHTML(card)}</div>`;
   }
 
   _replaceHTML(html, content) {
     const top = content.querySelector(".rk-card")?.scrollTop ?? 0;
-    const side = content.querySelector(".rk-side")?.scrollTop ?? 0;
+    const skills = content.querySelector(".rk-choices")?.scrollTop ?? 0;
+    const inSight = () => { const c = content.querySelector(".rk-card"), p = c?.querySelector(".rk-sec.rk-picked"); return !!p && p.getBoundingClientRect().bottom <= c.getBoundingClientRect().bottom + 1; };
+    const seen = inSight();   /* the picked section, before the redraw */
     const opened = [...content.querySelectorAll("details[open]")].map(d => d.dataset.line);
     /* the GM's unsaved Lore and the caret survive a redraw (the clock redraws open cards) */
     const ta = content.querySelector("textarea[data-lore]");
@@ -158,17 +167,25 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const draft = this.loreDirty ? { value: this.loreDraft ?? ta?.value ?? "", focus: !!ta && document.activeElement === ta, start: ta?.selectionStart, end: ta?.selectionEnd } : null;
     /* and so does keyboard focus on any control (RK-19): found again by its data attributes */
     const act = content.contains(document.activeElement) && document.activeElement !== ta ? document.activeElement : null;
-    const focusSel = act ? ["data-ask", "data-choice", "data-gm", "data-char", "data-roll", "data-as-player", "data-kind-set", "data-off", "data-lore-save", "data-cancel-lore"].map(a => (act.hasAttribute(a) ? `[${a}${act.getAttribute(a) ? `="${CSS.escape(act.getAttribute(a))}"` : ""}]${act.dataset.sec ? `[data-sec="${CSS.escape(act.dataset.sec)}"]` : ""}${act.dataset.key ? `[data-key="${CSS.escape(act.dataset.key)}"]` : ""}` : null)).find(Boolean) : null;
+    const focusSel = act ? ["data-ask", "data-choice", "data-gm", "data-gm-tools", "data-char", "data-roll", "data-as-player", "data-kind-set", "data-off", "data-lore-save", "data-cancel-lore"].map(a => (act.hasAttribute(a) ? `[${a}${act.getAttribute(a) ? `="${CSS.escape(act.getAttribute(a))}"` : ""}]${act.dataset.sec ? `[data-sec="${CSS.escape(act.dataset.sec)}"]` : ""}${act.dataset.key ? `[data-key="${CSS.escape(act.dataset.key)}"]` : ""}` : null)).find(Boolean) : null;
     content.innerHTML = html;
     for (const d of content.querySelectorAll("details")) if (opened.includes(d.dataset.line)) d.open = true;
     const nta = content.querySelector("textarea[data-lore]");
     if (draft && nta) { nta.value = draft.value; if (draft.focus) { nta.focus(); nta.setSelectionRange(draft.start, draft.end); } }
     /* the pressed control may be gone (Show becomes Hide): the picked section's ask button instead */
-    if (focusSel) (content.querySelector(focusSel) ?? content.querySelector(`[data-ask="${CSS.escape(this.picked ?? act?.dataset?.sec ?? "")}"]`))?.focus({ preventScroll: true });
+    if (focusSel) [focusSel, `[data-ask="${CSS.escape(this.picked ?? act?.dataset?.sec ?? "")}"]`, "[data-as-player]"].map(q => content.querySelector(q)).find(el => el && !el.disabled)?.focus({ preventScroll: true });
     const c = content.querySelector(".rk-card"); if (c) c.scrollTop = top;
-    const s = content.querySelector(".rk-side"); if (s) s.scrollTop = side;
+    const s = content.querySelector(".rk-choices"); if (s) s.scrollTop = skills;
+    /* the bar at the bottom grows with a pick or an answer: the section it is about stays in sight */
+    const p = this.showPicked || (seen && !inSight()) ? content.querySelector(".rk-sec.rk-picked") : null; this.showPicked = false;
+    if (p && c) {   /* only the card scrolls: scrollIntoView would move Foundry's page too when the window hangs off the screen */
+      const box = c.getBoundingClientRect(), at = p.getBoundingClientRect(), up = at.top - box.top - 8, down = at.bottom - box.bottom;
+      if (up < 0 || at.height > box.height) c.scrollTop += up; else if (down > 0) c.scrollTop += down;
+    }
     this.wire(content);
   }
+
+  _onPosition(position) { super._onPosition(position); rememberPlace(this, "card", position); }
 
   _onClose(options) { super._onClose(options); if (apps.get(this.kind) === this) apps.delete(this.kind); if (this.waitingLore) cancelLore(); }
 
@@ -178,10 +195,9 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const f = this.facts;
     const title = named ? f.name : "Unknown creature";
     const sub = named ? f.head || "" : "Level ?";
-    const hint = this.asSeen ? "This creature's sheet is no longer here: the card shows what the party learned, as last seen."
-      : this.gmView ? "GM view: everything shows. A tick marks what the party knows; grey lines are still hidden from them." : "Click a blurred section to ask about it.";
-    return `<div class="rk-card"><div class="rk-head"><h1>${esc(title)}</h1><span>${esc(sub)}</span></div><p class="rk-hint">${esc(hint)}</p>`
-      + `${this.sections.map(s => (this.gmView ? this.gmSection(card, s) : this.playerSection(card, s))).join("")}</div>`;
+    const hint = this.asSeen ? "This creature's sheet is no longer here: the card shows what the party learned, as last seen." : "";
+    return `<header class="rk-head"><h2>${esc(title)}</h2><span class="rk-sub">${esc(sub)}</span></header>${hint ? `<p class="rk-note">${esc(hint)}</p>` : ""}`
+      + `<div class="rk-card">${this.gmView ? this.gmToolsHTML(card) : ""}${this.sections.map(s => (this.gmView ? this.gmSection(card, s) : this.playerSection(card, s))).join("")}</div>`;
   }
 
   lineHTML(l, cls = "") {
@@ -190,14 +206,15 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
   }
 
   /* one section's frame: its name is the button that asks (RK-19: a section holds other controls, so it
-   * isn't a button itself; clicking anywhere on it still asks) */
-  sectionShell(s, status, body) {
+   * isn't a button itself; clicking anywhere on it still asks). `mark`: the status's icon; `tools`: the GM's
+   * Show and Hide, each in its own place at the right edge */
+  sectionShell(s, status, body, { mark = "", tools = "", note = "" } = {}) {
     const hint = sectionHint(s.key);
     const picked = this.picked === s.key;
     return `<section class="rk-sec${picked ? " rk-picked" : ""}" data-sec="${s.key}">`
       + `<div class="rk-sec-head"><button type="button" class="rk-ask" data-ask="${s.key}" aria-pressed="${picked}" aria-label="Ask about ${esc(s.name)}${hint ? `: ${esc(hint)}` : ""}">`
       + `<span class="rk-sec-name">${esc(s.name)}${hint ? ` <span class="rk-sec-what">${esc(hint)}</span>` : ""}</span></button>`
-      + `<span class="rk-sec-status">${esc(status)}</span></div>${body}</section>`;
+      + `<span class="rk-sec-status"${note ? ` data-tooltip="${esc(note)}"` : ""}>${mark}${esc(status)}</span>${tools}</div>${body}</section>`;
   }
 
   /* what the party sees of a section; drawn from the kept card, "partly known" comes from its counts */
@@ -220,7 +237,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     } else if (v.state === "all") {
       body = (s.lines.length ? s.lines.map(l => this.lineHTML(l)).join("") : none) + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
     } else {
-      body = v.lines.map(l => this.lineHTML(l)).join("") + `<div class="rk-smudge" aria-hidden="true"><div style="width:92%"></div><div style="width:74%"></div></div>` + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
+      body = v.lines.map(l => this.lineHTML(l)).join("") + `<div class="rk-smudge" aria-hidden="true"><i></i><i></i><i></i><i></i></div>` + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
     }
     return this.sectionShell(s, status, body);
   }
@@ -238,106 +255,120 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const state = this.asSeen ? partyState(card, s.key, card.total?.[s.key] ?? null) : partyState(card, s.key, s.lines.length, s.lines);
     const lie = card.lies?.[s.key];
     const active = activeLie(card, s.key);
-    const status = active ? "Party believes a lie" : state === "all" ? "Party knows" : state === "partial" ? "Party knows part" : "Hidden from party";
-    let body = s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden")).join("") : `<div class="rk-line ${state === "all" ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
+    const [status, icon] = active ? ["Party believes a lie", "fa-solid fa-triangle-exclamation"] : state === "all" ? ["Party knows", "fa-solid fa-check"] : state === "partial" ? ["Party knows part", "fa-solid fa-circle-half-stroke"] : ["Hidden from party", ""];
+    let body = s.key === "lore" && !s.lines.length ? "" : s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden")).join("") : `<div class="rk-line ${state === "all" && !active ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
     /* the sheet is gone: what the party hadn't learned isn't kept, which isn't "nothing" */
     const lost = this.asSeen && state !== "all" ? lostLines(card, s) : 0;
     if (lost) body = `${s.lines.length ? body : ""}<div class="rk-line rk-hidden">${lost === 1 ? "One line" : `${lost} lines`} the party hadn't learned went with the creature's sheet.</div>`;
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
-      body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party (turned out wrong)" : `The party believes (a lie from ${esc(lie.by)}'s critical failure)`}: ${esc(lines.join(" / ") || "Nothing notable.")}${lie.past?.length ? ` (struck through before: ${esc(lie.past.map(l => l.text).join(" / "))})` : ""} `
-        + `<button type="button" class="rk-small" data-gm="clearLie" data-sec="${s.key}">${lie.wrong ? "Remove the crossed-out lines" : "Cross the lie out"}</button></div>`;
+      body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party" : `A lie the party believes, from ${esc(lie.by)}'s critical failure`}: ${esc(lines.join(" / ") || "Nothing notable.")}${lie.past?.length ? ` (struck through before: ${esc(lie.past.map(l => l.text).join(" / "))})` : ""} `
+        + `<button type="button" data-gm="clearLie" data-sec="${s.key}">${lie.wrong ? "Remove the crossed-out lines" : "Cross the lie out"}</button></div>`;
     }
-    if (s.key === "lore") body += `<textarea data-lore aria-label="Lore" placeholder="Your own lore for this kind of creature: one fact a line. Players learn it like any other section.">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" class="rk-small" data-lore-save>Save the Lore</button></div>`;
+    if (s.key === "lore") body += `<p class="rk-note">Your own lore for this kind of creature, one fact a line. Players learn it like any other section.</p><textarea data-lore aria-label="Lore">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" data-lore-save>Save the Lore</button></div>`;
     /* Hide whenever the party has anything there, lines learned one at a time included (RK-5) */
     const canHide = sectionAllOrSome(card, s.key);
     const canShow = card.known?.[s.key] !== "all" && !this.asSeen;   /* nothing to show without the creature's words */
-    body += `<div class="rk-gmbar">${canShow ? `<button type="button" class="rk-small" data-gm="show" data-sec="${s.key}">Show to the party</button>` : ""}`
-      + `${canHide ? `<button type="button" class="rk-small" data-gm="hide" data-sec="${s.key}">Hide from the party</button>` : ""}</div>`;
-    return this.sectionShell(s, status, body);
+    /* one press each, in fixed places: one that doesn't apply leaves its place empty */
+    const tool = (on, op, eye, words) => (on ? `<button type="button" class="icon inline-control fa-solid ${eye}" data-gm="${op}" data-sec="${s.key}" data-tooltip="${words}" aria-label="${words}: ${esc(s.name)}"></button>` : `<span class="rk-gap"></span>`);
+    const tools = tool(canShow, "show", "fa-eye", "Show to the party") + tool(canHide, "hide", "fa-eye-slash", "Hide from the party");
+    return this.sectionShell(s, status, body, { mark: icon ? `<i class="${icon}" inert></i> ` : "", tools, note: state === "partial" && !active ? "The party knows the ticked lines; the grey ones are still hidden." : "" });
   }
 
   /* ---- the asking side ---- */
-  sideHTML(card) {
-    let out = `<h2>Recall Knowledge</h2>`;
-    if (game.user.isGM) out += `<label class="rk-check"><input type="checkbox" data-as-player ${this.asPlayer ? "checked" : ""}> See it as the players do</label>`;
-    out += `<div class="rk-box">${this.askHTML(card)}</div>`;
-    if (this.message) out += `<div class="rk-box rk-result" role="status">${esc(this.message)}</div>`;
-    if (this.gmView) out += this.gmToolsHTML(card);
-    return out;
+  footHTML(card) {
+    let out = "";
+    if (game.user.isGM) {
+      const all = SECTION_KEYS.every(k => card.known?.[k] === "all");
+      const why = this.asSeen ? "This creature's sheet is no longer here, so there is nothing more to show." : all ? "The party already knows every section." : "Show every section to the party (a creature they already know)";
+      out += `<div class="rk-gmfoot"><label class="rk-check"><input type="checkbox" data-as-player ${this.asPlayer ? "checked" : ""}> See it as the players do</label>`
+        + (this.gmView ? `<span data-tooltip="${esc(why)}"><button type="button" data-gm="showAll" ${this.asSeen || all ? "disabled" : ""}><i class="fa-solid fa-eye" inert></i> Show all</button></span>` : "") + `</div>`;
+    }
+    return `<footer class="rk-foot">${out}${this.askHTML(card)}</footer>`;
+  }
+
+  /* the last line of the asking bar: what to know on the left, the button always in the same corner */
+  goHTML(words, label = "Roll", ready = false) {
+    return `<div class="rk-gobar"><p class="rk-note">${words}</p><button type="button" class="rk-go" data-roll ${ready ? "" : "disabled"}>${esc(label)}</button></div>`;
   }
 
   askHTML(card) {
-    if (this.asSeen) return `<p>This creature's sheet is no longer here, so nobody can ask about it now. Meet it again to ask more.</p>`;
-    if (!this.picked) return `<p>Pick a section on the card. That section is your question.</p><p class="rk-muted">A success shows the whole section to the party (and its name); a critical success a little more.</p>`;
+    const said = this.message ? `<p class="rk-result" role="status">${esc(this.message)}</p>` : "";
+    if (this.asSeen) return said + this.goHTML("Nobody can ask about it now. Meet it again to ask more.");
+    if (!this.picked) return said + this.goHTML(`<span class="rk-lead" data-tooltip="A success shows the whole section to the party, and the creature's name. A critical success shows a little more.">Pick a section to ask about it. <i class="fa-solid fa-circle-info" inert></i></span>`);
     const list = characters();
     if (!list.some(a => a.id === this.charId)) this.charId = defaultChar(list);
     const roller = game.actors.get(this.charId);
-    let h = `<p>Asking about: <b>${esc(sectionName(this.picked))}</b>${sectionHint(this.picked) ? ` (${esc(sectionHint(this.picked))})` : ""}</p>`;
+    const as = list.length > 1 ? `<select data-char aria-label="Character">${list.map(a => `<option value="${a.id}" ${a.id === this.charId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : list.length ? `<b>${esc(list[0].name)}</b>` : "";
+    let h = `${said}<div class="rk-asking"><span>Ask about <b>${esc(sectionName(this.picked))}</b>${as ? " as" : ""}</span>${as}</div>`;
+    if (!list.length || !roller) return h + this.goHTML("You have no character to ask with.");
     const pickedSec = this.sections.find(s => s.key === this.picked);
-    if (pickedSec && sectionView(card, pickedSec).state === "all") h += `<p class="rk-muted">The party already has this section. Asking again only helps if you doubt it.</p>`;
-    if (!list.length) return h + `<p>You have no character to ask with.</p>`;
-    h += `<select data-char aria-label="Character">${list.map(a => `<option value="${a.id}" ${a.id === this.charId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`;
-    if (!roller) return h;
+    const known = pickedSec && sectionView(card, pickedSec).state === "all" ? "The party already has this section. Asking again only helps if you doubt it." : "";
+    if (known) h += `<p class="rk-note">${known}</p>`;
     const st = charState(card, charKey(roller), game.time.worldTime);
-    if (st.resting) return h + `<p>${esc(roller.name)} can't recall anything more about this creature until they rest (about ${minutes(st.restLeft)} more minute${minutes(st.restLeft) > 1 ? "s" : ""} of game time).</p>`;
-    if (st.exhausted) return h + `<p>${esc(roller.name)} has recalled all they can about this creature for now. After a rest (${REST_SECONDS / 60} minutes of game time) the DC is back to normal.</p>`;
+    if (st.resting) return h + this.goHTML(`${esc(roller.name)} can't recall anything more about this creature until they rest (about ${minutes(st.restLeft)} more minute${minutes(st.restLeft) > 1 ? "s" : ""} of game time).`);
+    if (st.exhausted) return h + this.goHTML(`${esc(roller.name)} has recalled all they can about this creature for now. After a rest (${REST_SECONDS / 60} minutes of game time) the DC is back to normal.`);
     const base = baseDC(this.actor);
     const dc = base == null ? null : dcFor(base, st.step);
+    const name = slug => roller.skills?.[slug]?.label ?? slug;
     const skills = recallSkills(this.actor).map(slug => {
       const stat = roller.skills?.[slug];
-      return { v: `skill:${slug}`, label: stat?.label ?? slug, like: dc == null ? "" : LIKE[likelihood(stat?.mod ?? 0, dc, (stat?.rank ?? 0) >= 1)] };
+      return { v: `skill:${slug}`, label: name(slug), go: `Roll ${name(slug)}`, ...(dc == null ? { like: "" } : LIKE[likelihood(stat?.mod ?? 0, dc, (stat?.rank ?? 0) >= 1)]) };
     });
-    const lores = Object.values(roller.skills ?? {}).filter(s => s.lore).map(s => ({ v: `lore:${s.slug}`, label: s.label, like: "GM decides" }));
-    const assur = assuranceSkills(roller).filter(s => recallSkills(this.actor).includes(s)).map(s => ({ v: `assurance:${s}`, label: `Assurance (${roller.skills?.[s]?.label ?? s})`, like: `result ${assuranceTotal(roller, s)}` }));
+    const lores = Object.values(roller.skills ?? {}).filter(s => s.lore).map(s => ({ v: `lore:${s.slug}`, label: s.label, go: "Ask the GM", like: "GM decides", tip: "The GM says first whether this Lore applies." }));
+    const assur = assuranceSkills(roller).filter(s => recallSkills(this.actor).includes(s)).map(s => ({ v: `assurance:${s}`, label: `Assurance (${name(s)})`, go: `Use Assurance (${name(s)})`, like: `Result ${assuranceTotal(roller, s)}` }));
     const choices = [...skills, ...assur, ...lores];
-    if (!choices.some(c => c.v === this.choice)) this.choice = null;
-    h += `<p class="rk-muted">${st.step ? `This try is ${esc(STEP_WORDS[Math.min(st.step, STEPS.length - 1)])}.` : "The DC stays secret; the skills say how sure you feel."}</p>`;
-    h += `<div class="rk-choices">${choices.map(c => `<button type="button" class="rk-choice ${c.v === this.choice ? "rk-on" : ""}" data-choice="${esc(c.v)}" aria-pressed="${c.v === this.choice}"><span>${esc(c.label)}</span><span class="rk-like">${esc(c.like)}</span></button>`).join("") || `<p>No skill of ${esc(roller.name)} fits this creature.</p>`}</div>`;
-    if (this.waitingLore) h += `<p>Waiting for the GM to rule on the Lore… <button type="button" class="rk-small" data-cancel-lore>Cancel</button></p>`;
-    h += `<button type="button" class="rk-go" data-roll ${!this.choice || this.busy || !game.users.activeGM ? "disabled" : ""}>${this.busy ? "Recalling…" : "Recall Knowledge"}</button>`;
-    if (!game.users.activeGM) h += `<p class="rk-muted">Needs a GM online.</p>`;
-    return h;
+    const choice = choices.find(c => c.v === this.choice);
+    if (!choice) this.choice = null;
+    if (!choices.length) return h + this.goHTML(`No skill of ${esc(roller.name)} fits this creature.`);
+    h += `<div class="rk-choices">${choices.map(c => `<button type="button" class="rk-choice" data-choice="${esc(c.v)}" aria-pressed="${c.v === this.choice}" ${c.tip ? `data-tooltip="${esc(c.tip)}"` : ""} ${this.busy ? "disabled" : ""}><span>${esc(c.label)}</span><span class="rk-like">${esc(c.like)}</span></button>`).join("")}</div>`;
+    if (this.waitingLore) return h + this.goHTML(`Waiting for the GM to rule on the Lore… <button type="button" data-cancel-lore>Cancel</button>`, choice?.go);
+    const words = !game.users.activeGM ? "Needs a GM online." : this.busy ? "Recalling…"
+      : `${choice ? "" : "Pick a skill. "}${st.step ? `${esc(roller.name)} has asked before, so the DC is ${stepWord(st.step)} this time.` : choice?.v.startsWith("lore:") ? "The GM says first whether this Lore applies." : "The DC stays secret."}`;
+    return h + this.goHTML(words, choice?.go, !!choice && !this.busy && !!game.users.activeGM);
   }
 
   gmToolsHTML(card) {
     const now = game.time.worldTime;
     const chars = Object.entries(card.chars ?? {});
-    let h = `<div class="rk-box"><p><b>GM tools</b></p>`;
+    let h = "";
     /* counted exactly as the player's card shows it (RK-5) */
     const knownCount = this.sections.filter(s => (this.asSeen ? partyState(card, s.key, card.total?.[s.key] ?? null) : partyState(card, s.key, s.lines.length, s.lines)) === "all").length;
-    h += `<p class="rk-muted">The party knows ${knownCount} of ${SECTIONS.length} sections${card.identified ? " and the creature's name" : "; it isn't identified yet"}.</p>`;
-    if (!chars.length) h += `<p class="rk-muted">Nobody has tried yet.</p>`;
+    const locked = chars.filter(([key]) => charState(card, key, now).crit).map(([key, ch]) => ch.name ?? key);
+    const sum = [`${knownCount} of ${SECTIONS.length} sections known`, card.identified ? "" : "not identified", locked.length ? `${locked.join(", ")} locked out` : ""].filter(Boolean).join(", ");
+    if (!chars.length) h += `<p class="rk-note">Nobody has tried yet.</p>`;
     for (const [key, ch] of chars) {
       const st = charState(card, key, now);
-      const words = [st.crit ? "critical-failure lock (their tries read as failures)" : null, st.resting ? `resting, about ${minutes(st.restLeft)} min left` : null, st.step ? `next try ${STEP_WORDS[Math.min(st.step, STEPS.length - 1)]}` : null].filter(Boolean);
+      const words = [st.crit ? "locked by a critical failure, so every try fails until you unlock them" : null, st.resting ? `resting, about ${minutes(st.restLeft)} min left` : null, st.step ? `next try ${stepWord(st.step)}` : null].filter(Boolean);
       h += `<div class="rk-char"><span><b>${esc(ch.name ?? key)}</b>: ${esc(words.join("; ") || "free to try")}</span><div class="rk-gmbar">`
-        + (st.crit ? `<button type="button" class="rk-small" data-gm="unlock" data-key="${esc(key)}">Unlock</button>` : "")
-        + (st.resting && !st.crit ? `<button type="button" class="rk-small" data-gm="endRest" data-key="${esc(key)}">End the rest</button>` : "")
-        + (st.step ? `<button type="button" class="rk-small" data-gm="resetTries" data-key="${esc(key)}">Back to the normal DC</button>` : "")
+        + (st.crit ? `<button type="button" data-gm="unlock" data-key="${esc(key)}">Unlock</button>` : "")
+        + (st.resting && !st.crit ? `<button type="button" data-gm="endRest" data-key="${esc(key)}">End the rest</button>` : "")
+        + (st.step ? `<button type="button" data-gm="resetTries" data-key="${esc(key)}">Back to the normal DC</button>` : "")
         + `</div></div>`;
     }
-    h += `<div class="rk-gmbar">${this.asSeen ? "" : `<button type="button" class="rk-small" data-gm="showAll">Show everything (a creature they know)</button>`}<button type="button" class="rk-small" data-gm="restAll">The party rests 10 minutes (every card)</button></div>`;
+    h += `<div class="rk-gmbar"><button type="button" data-gm="restAll" data-tooltip="On every card: ends each character's rest and puts their DCs back to normal. Locks stay.">Rest the party 10 minutes</button></div>`;
     /* which card this creature uses, and keeping it off the cards (only with its sheet) */
     if (!this.asSeen) {
       const own = this.actorFlag("kind") === "own";
       const src = sourceOf(this.actor);
       const srcName = src ? fromUuidSync(src, { strict: false })?.name : null;
       const shared = src && kindOf(this.actor) === safeKey(src);
-      h += `<p class="rk-muted">${shared ? `This card is shared by every ${esc(srcName ?? "creature from the same compendium entry")}.` : src ? `${esc(this.actor.name)} has its own card${own ? "" : " (renamed from its compendium entry)"}.` : "This creature has its own card."}</p><div class="rk-gmbar">`
-        + (shared ? `<button type="button" class="rk-small" data-kind-set="own">Give it its own card</button>` : src ? `<button type="button" class="rk-small" data-kind-set="share">Share the ${esc(srcName ?? "compendium")} card</button>` : "")
-        + `</div><label class="rk-check"><input type="checkbox" data-off ${offCards(this.actor) ? "checked" : ""}> Keep it off the cards (disguised or secret: players get no card for it)</label>`;
+      h += `<p class="rk-note">${shared ? `This card is shared by every ${esc(srcName ?? "creature from the same compendium entry")}.` : src ? `${esc(this.actor.name)} has its own card${own ? "" : " (renamed from its compendium entry)"}.` : ""}</p><div class="rk-gmbar">`
+        + (shared ? `<button type="button" data-kind-set="own">Give it its own card</button>` : src ? `<button type="button" data-kind-set="share">Share the ${esc(srcName ?? "compendium")} card</button>` : "")
+        + `</div><label class="rk-check"><input type="checkbox" data-off ${offCards(this.actor) ? "checked" : ""}> Keep this creature off the cards <span class="rk-sub">Players get no card for it.</span></label>`;
     }
-    h += `<div class="rk-gmbar"><button type="button" class="rk-small" data-gm="forget">Forget this card</button></div></div>`;
-    return h;
+    h += `<div class="rk-gmbar rk-apart"><button type="button" data-gm="forget"><i class="fa-solid fa-trash" inert></i> Forget this card</button></div>`;
+    return `<details class="rk-tools" ${this.toolsOpen ? "open" : ""}><summary data-gm-tools><b>GM tools</b> <span class="rk-sub">${esc(sum)}</span></summary><div class="rk-toolbox">${h}</div></details>`;
   }
 
   /* ---- input ---- */
   wire(root) {
-    const ask = key => { this.picked = key; this.message = null; this.render(); };
+    const ask = key => { this.picked = key; this.message = null; this.showPicked = true; this.render(); };
+    const tools = root.querySelector("details.rk-tools");
+    tools?.addEventListener("toggle", () => { this.toolsOpen = toolsOpen = tools.open; });
     for (const el of root.querySelectorAll("section.rk-sec[data-sec]")) {
       /* a click anywhere on a section asks, except on a control or an ability's text inside it */
-      el.addEventListener("click", ev => { if (ev.target.closest("summary, details .rk-desc, button, textarea, input, select, a")) return; ask(el.dataset.sec); });
+      el.addEventListener("click", ev => { if (ev.target.closest("summary, details .rk-desc, .rk-gap, .rk-tools, button, textarea, input, select, a")) return; ask(el.dataset.sec); });
     }
     for (const b of root.querySelectorAll("[data-ask]")) b.addEventListener("click", ev => { ev.stopPropagation(); ask(b.dataset.ask); });
     root.querySelector("select[data-char]")?.addEventListener("change", ev => { this.charId = ev.target.value; this.choice = null; this.message = null; this.render(); });
@@ -365,7 +396,12 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
   async gmEdit(op, data) {
     if (op === "forget") {
       if (!cardOf(this.kind)) { ui.notifications.info("This creature has no card yet: nothing to forget."); return; }
-      const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Forget this card?" }, content: "<p>Everything the party learned about this kind of creature, its lies and every lock go. Your Lore text goes too.</p>", rejectClose: false });
+      const name = cardOf(this.kind).name;
+      const ok = await foundry.applications.api.DialogV2.confirm({
+        window: { title: `Forget ${name}?`, icon: "fa-solid fa-trash" }, position: { width: 420 },
+        content: `<p>Everything the party learned about <b>${esc(name)}</b> goes, with its lies, every lock and your Lore text. This can't be undone.</p>`,
+        yes: { label: "Forget it", icon: "fa-solid fa-trash" }, no: { label: "Keep it" }, rejectClose: false,
+      });
       if (!ok) return;
     }
     if (!(await this.follow())) return;
@@ -439,7 +475,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
         const r = await rollCheck({ roller, target: this.actor, slug, event: ev });
         res = r ? await request("attempt", { ...base, ...r }) : { text: "The roll was cancelled." };
       }
-      this.message = res?.text ?? null;
+      this.message = res?.text ?? null; this.showPicked = true;
       if (res?.cardKind && res.cardKind !== this.kind) { await this.moveTo(res.cardKind); return; }
     } catch (e) {
       console.error(`${ID} |`, e);

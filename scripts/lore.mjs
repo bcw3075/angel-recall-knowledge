@@ -41,11 +41,11 @@ function prompt({ charName, loreLabel, section, targetName, img, easy, veryEasy 
   let app = null;
   const decision = DialogV2.wait({
     id: `${ID}-lore-${foundry.utils.randomID()}`,
-    window: { title: "Recall Knowledge: a Lore", icon: "fa-solid fa-book" },
+    window: { title: "Does this Lore apply?", icon: "fa-solid fa-book" },
     classes: [ID, `${ID}-lore`],
-    content: `<div class="${ID}-lore-body">${img ? `<img src="${esc(img)}" alt="">` : ""}<p><b>${esc(charName)}</b> wants to use <b>${esc(loreLabel)}</b> to recall ${section === sectionName("identity") ? `what <b>${esc(targetName)}</b> is` : `the ${esc(section.toLowerCase())} of <b>${esc(targetName)}</b>`}. Does it apply?</p></div>`,
+    content: `<div class="${ID}-lore-body">${img ? `<img src="${esc(img)}" alt="">` : ""}<p><b>${esc(charName)}</b> wants to use <b>${esc(loreLabel)}</b> to recall ${section === sectionName("identity") ? `what <b>${esc(targetName)}</b> is` : `the ${esc(section.toLowerCase())} of <b>${esc(targetName)}</b>`}.</p></div>`,
     buttons: [
-      { action: "declined", label: "No" },
+      { action: "declined", label: "It doesn't" },
       { action: "easy", label: `Easy (DC ${easy})` },
       { action: "very-easy", label: `Very easy (DC ${veryEasy})` },
     ],

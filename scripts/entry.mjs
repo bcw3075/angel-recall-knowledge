@@ -21,11 +21,14 @@ export function openFromTargets({ roller = null, statistic = null, quiet = false
   return false;
 }
 
+/* Where the brain button sits (Rhea, 2026-12-22): a GM's in Encounter Builder's group ("Fights") when it is there, else, and for
+ * every player, in Token Controls. Registered at `setup`, after Encounter Builder's own handler, so its group is there to join. */
 export function controlHook() {
   Hooks.on("getSceneControlButtons", controls => {
-    const tokens = controls.tokens ?? controls.token;
-    if (!tokens?.tools) return;
-    tokens.tools[`${ID}-recall`] = { name: `${ID}-recall`, title: "Recall Knowledge (target a creature; nothing targeted: what we know)", icon: "fa-solid fa-brain", button: true, order: 95, visible: true, onChange: () => { openFromTargets(); } };
+    const fights = game.user.isGM && controls.encounters?.visible !== false && controls.encounters?.tools ? controls.encounters : null;
+    const group = fights ?? controls.tokens;
+    if (!group?.tools) return;
+    group.tools[`${ID}-recall`] = { name: `${ID}-recall`, title: "Recall Knowledge", icon: "fa-solid fa-brain", button: true, order: fights ? 4 : 95, visible: true, onChange: () => { openFromTargets(); } };
   });
 }
 

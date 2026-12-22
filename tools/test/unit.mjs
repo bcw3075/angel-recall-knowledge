@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
-import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, lostLines, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
+import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, whisperWords, stepWord, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, lostLines, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
 import { kindOf, namedFor, handleEdit, handleAttempt, cards, settleKind, migrate, onActorDeleted, grantLore } from "../../scripts/store.mjs";
 import { readFacts, plain, cutText, unlink, tempPart, withDCs } from "../../scripts/facts.mjs";
 import "../../scripts/card.mjs";
@@ -13,6 +13,9 @@ import "../../scripts/list.mjs";
 import "../../scripts/lore.mjs";
 import "../../scripts/entry.mjs";
 import "../../scripts/main.mjs";
+
+import { freeSpot } from "../../scripts/place.mjs";
+import { controlHook } from "../../scripts/entry.mjs";
 
 /* every test runs; the run fails at the end if any did (RK-6) */
 /* tests run one after another, in order: they share the stand-in settings store */
@@ -505,6 +508,56 @@ function npc({ melee = [], skills = {}, sourceSkills = {}, entries = [], spells 
 }
 
 /* ---- 0.2.2: the full bug check ---- */
+/* 0.3.0: the windows in Foundry's own look */
+t("styles: only Foundry's colours, fonts and text sizes", () => {
+  const css = readFileSync(new URL("style.mjs", dir), "utf8");
+  assert.equal(css.match(/#[0-9a-f]{3,8}\b|rgba?\(/gi), null, "no colour of our own");
+  assert.equal(css.match(/font-size:\s*(?!\s|var\()[^;]+/g), null, "no text size of our own");
+  assert.equal(css.match(/font-size-1[0-3]\b/g), null, "nothing under the body size");
+});
+t("windows: a free spot, stepped by a title bar, inside the screen", () => {
+  const view = { width: 1600, height: 1000 }, want = { left: 101, top: 48, width: 560, height: 640 };
+  assert.deepEqual(freeSpot(want, [], view), want);
+  assert.deepEqual(freeSpot(want, [{ left: 101, top: 48 }, { left: 137, top: 84 }], view), { ...want, left: 173, top: 120 });
+  const small = freeSpot({ ...want, left: 4000, top: 900, height: 900 }, [], { width: 1000, height: 760 });
+  assert.deepEqual(small, { left: 440, top: 0, width: 560, height: 760 }, "a place saved on a bigger screen comes back inside this one");
+  assert.ok(freeSpot(want, [{ left: 440, top: 120 }], { width: 1000, height: 760 }), "ends when there is no room left to step");
+  assert.deepEqual(freeSpot({ ...want, left: 1040, top: 360 }, [{ left: 1040, top: 360 }], view), { ...want, left: 1004, top: 324 }, "from the bottom corner it steps up and left");
+});
+t("the toolbar button: a GM's joins Fights when that group is there, a player's stays in Token Controls", () => {
+  let hook; const on = Hooks.on; Hooks.on = (n, f) => { if (n === "getSceneControlButtons") hook = f; }; controlHook(); Hooks.on = on;
+  const id = "angel-recall-knowledge-recall", bar = (gm, groups) => { game.user.isGM = gm; const c = Object.fromEntries(groups.map(g => [g, { tools: {} }])); hook(c); game.user.isGM = true; return c; };
+  const both = bar(true, ["tokens", "encounters"]);
+  assert.equal(both.encounters.tools[id].order, 4); assert.equal(both.encounters.tools[id].title, "Recall Knowledge"); assert.equal(both.tokens.tools[id], undefined);
+  assert.ok(bar(true, ["tokens"]).tokens.tools[id]);
+  const player = bar(false, ["tokens", "encounters"]);
+  assert.ok(player.tokens.tools[id]); assert.equal(player.encounters.tools[id], undefined);
+});
+t("a success that shows a lie up says which", () => {
+  const card = { ...newCard({ name: "X" }), identified: true, lies: { defences: { lines: [{ text: "AC 1" }], by: "Ash" } } };
+  const r = applyAttempt(card, [{ key: "defences", name: "Defences", lines: [{ id: "ac", text: "AC 9" }] }], {}, { key: "a", name: "Ash", sec: "defences", degree: D.S, now: 0 });
+  assert.deepEqual(r.outcome.exposed, ["defences"]);
+});
+t("the GM's whisper says first what to tell the players", () => {
+  const base = { who: "Ash", target: "Dire Wolf", section: "Defences", stat: "Nature", total: 3, nat: 1, dc: 20, step: 1, degree: 0 };
+  const lie = whisperWords({ ...base, o: { kind: "lie" }, lie: "AC 15" });
+  assert.equal(lie.lead, "Tell them: AC 15");
+  assert.equal(lie.roll, "Ash on Dire Wolf, Defences: Nature 3 (d20 1) vs DC 20, hard: critical failure.");
+  assert.match(lie.note, /^This is a lie\..*locked out/);
+  const ok = whisperWords({ ...base, o: { kind: "truth" }, bonus: "Weaknesses", total: 30, nat: 20, dc: 18, step: 0, degree: 3 });
+  assert.equal(ok.lead, "Shown to the party: Defences and one line of Weaknesses.");
+  const first = whisperWords({ ...base, o: { kind: "truth", identifiedNow: true }, exposed: ["Attacks"], degree: 2 });
+  assert.equal(first.lead, "Shown to the party: Defences and the creature's name.");
+  assert.equal(first.note, "They now see that what they believed about Attacks was wrong.");
+  assert.match(ok.roll, /vs DC 18: critical success\.$/);
+  assert.equal(whisperWords({ ...base, o: { kind: "nothing" }, degree: 1 }).note, "Ash can try again after resting 10 minutes.");
+  assert.equal(whisperWords({ ...base, o: { kind: "locked" }, degree: 3 }).lead, "Tell them: nothing certain.");
+  assert.equal(whisperWords({ ...base, o: { kind: "lie", repeat: true } }).lead, "Tell them: nothing new.");
+  assert.match(whisperWords({ ...base, o: { kind: "lie", truthful: true } }).lead, /^Shown to the party/);
+  assert.match(whisperWords({ ...base, o: { kind: "truth" }, step: 0, loreEase: "very-easy", degree: 2 }).roll, /DC 20, very easy Lore: success/);
+  assert.equal(stepWord(9), "incredibly hard");
+});
+
 const NOW = await import("../../scripts/rules.mjs"), FX = await import("../../scripts/facts.mjs"), ST = await import("../../scripts/store.mjs");
 t("0.2.2: the card leaves out what an effect lent the creature, and drained's lower maximum", async () => {
   const eff = { id: "e1", type: "effect", name: "Spell Effect: Resist Energy (Fire)", slug: "spell-effect-resist-energy", system: { rules: [{ key: "ActorTraits", add: ["fire"] }, { key: "CreatureSize", value: "large" }] } };

@@ -5,6 +5,7 @@ import { cards, offCards } from "./store.mjs";
 import { SECTIONS, SECTION_KEYS } from "./sections.mjs";
 import { rowsFor } from "./rules.mjs";
 import { openKind } from "./card.mjs";
+import { openingPlace, rememberPlace, mapLeft } from "./place.mjs";
 
 let app = null;
 
@@ -14,25 +15,34 @@ function hiddenFromPlayers(c) {
   return !!a && offCards(a);
 }
 
+function shownRows() {
+  const all = cards(), gm = game.user.isGM;
+  return rowsFor(all, gm, SECTION_KEYS).filter(r => gm || !hiddenFromPlayers(all[r.kind]));
+}
+
 class ListApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = { id: `${ID}-list`, classes: [`${ID}-list`], window: { title: "What we know", icon: "fa-solid fa-book-open", resizable: true }, position: { width: 420, height: 520 } };
+  /* beside where a card opens, so opening one from the list doesn't cover it; no taller than its rows the first time */
+  constructor() { super({ position: openingPlace("list", { left: mapLeft() + 572, top: 48, width: 420, height: Math.min(520, 100 + 60 * Math.max(1, shownRows().length)) }) }); }
+  _onPosition(position) { super._onPosition(position); rememberPlace(this, "list", position); }
   _renderHTML() {
-    const all = cards();
     const gm = game.user.isGM;
-    const rows = rowsFor(all, gm, SECTION_KEYS).filter(r => gm || !hiddenFromPlayers(all[r.kind]));
-    if (!rows.length) return `<p>Nothing learned yet. Target a creature and press the brain button (or Recall Knowledge) to ask about it.</p>`;
+    const rows = shownRows();
+    if (!rows.length) return `<p class="rk-empty">Nothing learned yet.</p>`;
     return rows.map(r => {
-      const sub = `Known: ${r.known} of ${SECTIONS.length} sections${r.partial ? `, ${r.partial} in part` : ""}${gm ? `; ${r.tried} character${r.tried === 1 ? "" : "s"} tried` : ""}`;
-      return `<div class="rk-row" data-kind="${esc(r.kind)}" role="button" tabindex="0">${r.img ? `<img src="${esc(r.img)}" alt="">` : ""}`
-        + `<div><div><b>${esc(r.name)}</b></div><div class="rk-sub">${sub}</div></div></div>`;
+      const sub = `${r.known} of ${SECTIONS.length} sections known${r.partial ? `, ${r.partial} in part` : ""}${gm ? `, ${r.tried ? `${r.tried} character${r.tried === 1 ? "" : "s"} tried` : "nobody tried"}` : ""}`;
+      return `<button type="button" class="rk-row" data-kind="${esc(r.kind)}">${r.img ? `<img src="${esc(r.img)}" alt="">` : `<i class="fa-solid fa-paw" inert></i>`}`
+        + `<span class="rk-what"><b>${esc(r.name)}</b><span class="rk-sub">${esc(sub)}</span></span></button>`;
     }).join("");
   }
   _replaceHTML(html, content) {
-    content.innerHTML = html;
+    const top = content.querySelector(".rk-rows")?.scrollTop ?? 0;
+    const at = content.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
+    content.innerHTML = `<p class="rk-how">To ask about a creature, target it and press Recall Knowledge.</p><div class="rk-rows">${html}</div>`;
+    content.querySelector(".rk-rows").scrollTop = top;
     for (const row of content.querySelectorAll("[data-kind]")) {
-      const go = () => { openKind(row.dataset.kind); };
-      row.addEventListener("click", go);
-      row.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
+      row.addEventListener("click", () => { openKind(row.dataset.kind); });
+      if (row.dataset.kind === at) row.focus({ preventScroll: true });
     }
   }
   _onClose(o) { super._onClose(o); app = null; }

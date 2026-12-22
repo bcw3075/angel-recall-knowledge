@@ -1,7 +1,7 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, DEGREE_WORDS, STEP_WORDS, STEPS } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords } from "./rules.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 
@@ -252,20 +252,19 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
   const flags = { [ID]: { kind, card: true } };
   await ChatMessage.implementation.create({
     speaker: ChatMessage.getSpeaker({ actor: roller }),
-    content: `<div class="${ID}-chat"><p>${esc(text)}</p><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button></div>`,
+    content: `<div class="${ID}-chat"><p>${esc(text)}</p><div class="${ID}-buttons"><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button></div></div>`,
     flags,
   });
   const stat = roller.skills?.[slug]?.label ?? slug;
-  const what = { truth: `revealed ${sectionName(o.sec)}${o.bonus ? ` and one line of ${sectionName(o.bonus.sec)}` : ""}`, lie: o.repeat ? `a critical failure on ${sectionName(o.sec)}, which the party already knows or already holds a lie about: nothing changed (shown to the party like a success)` : o.truthful ? `a critical failure on ${sectionName(o.sec)}, but there was nothing false to say: the party was told the truth (shown like a success); critical-failure lock until you Unlock` : `told a lie about ${sectionName(o.sec)} (shown to the party like a success)`, nothing: o.noLie ? "nothing (a critical failure, and the last lie there has already turned out wrong); critical-failure lock until you Unlock" : degree === 0 ? "nothing (a critical failure before the creature was known); critical-failure lock until you Unlock" : "nothing; resting 10 minutes", locked: "nothing: this character is under a critical-failure lock (shown like a failure)" }[o.kind] ?? o.kind;
   const lie = o.kind === "lie" && !o.repeat ? card.lies?.[o.sec] : null;
-  const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable" : "";
+  const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable." : "";
+  const w = whisperWords({ o, who: roller.name, target: target.name, section: sectionName(o.sec), bonus: o.bonus ? sectionName(o.bonus.sec) : "", lie: lieText, stat: `${stat}${assurance ? " (Assurance)" : ""}`, total, nat, dc, step, degree, loreEase, exposed: (o.exposed ?? []).map(sectionName) });
   await ChatMessage.implementation.create({
     speaker: { alias: "Recall Knowledge" },
     whisper: ChatMessage.getWhisperRecipients("GM").map(u => u.id),
-    content: `<div class="${ID}-chat ${ID}-gm"><p><b>${esc(roller.name)}</b> on <b>${esc(target.name)}</b>, asking about ${esc(sectionName(o.sec))}.</p>`
-      + `<p>${esc(stat)}${assurance ? " (Assurance)" : ""} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc} (${esc(STEP_WORDS[Math.min(step, STEPS.length - 1)])}${loreEase ? `, Lore ${loreEase.replace("-", " ")}` : ""}): <b>${esc(DEGREE_WORDS[degree])}</b>.</p>`
-      + `<p>Result: ${esc(what)}.${lieText ? ` The lie: ${esc(lieText)}` : ""}</p><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button>`
-      + (degree === 0 || o.kind === "locked" ? ` <button type="button" class="${ID}-unlock" data-kind="${esc(kind)}" data-key="${esc(charKey(roller))}"><i class="fa-solid fa-unlock"></i> Unlock ${esc(roller.name)}</button>` : "") + `</div>`,
+    content: `<div class="${ID}-chat ${ID}-gm"><p><b>${esc(w.lead)}</b></p><p>${esc(w.roll)}</p>${w.note ? `<p class="${ID}-note">${esc(w.note)}</p>` : ""}`
+      + `<div class="${ID}-buttons"><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button>`
+      + (degree === 0 || o.kind === "locked" ? ` <button type="button" class="${ID}-unlock" data-kind="${esc(kind)}" data-key="${esc(charKey(roller))}"><i class="fa-solid fa-unlock"></i> Unlock ${esc(roller.name)}</button>` : "") + `</div></div>`,
     flags,
   });
 }
