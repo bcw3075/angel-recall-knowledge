@@ -32,10 +32,10 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - **A lie about AC, skills or speed leaves out the true small print** (0.2.1): the notes added to the card would be a truth inside the lie; a creature with only a speed note gets no speed lie.
 
 - **A second lie about the same section** (0.2.2): the struck lines of the first stay struck beside it, it never repeats them (its numbers are further off, its false trait another), and where a lie only leaves things out (abilities, reactions, spells, Lore) and one has already turned out wrong, a critical failure brings nothing to mind (the lock stays; the GM's whisper says so).
-- **A lie about damage types is always found** (0.2.2): the party knowing the other section whole counts only for the types the creature has there; it had stopped every made-up lie. A type it is both weak and resistant to is never used. Tiny numbers (HP 1, Speed 5, AC 5 or less) go up instead of down.
+- **A lie about damage types is always found** (0.2.2): the party knowing the other section whole counts only for the types the creature has there; it had stopped every made-up lie. A type it is both weak and resistant to is never used, nor one a wide type takes in (all damage, physical, energy); a creature that resists all damage gets a wrong number instead. Tiny numbers (HP 1, Speed 5, AC 5 or less) go up instead of down.
 - **A false trait stands in its place in the order** (0.2.2); at the end of a list that is always in order it gave the lie away.
 - **A creature with no creature-type trait** (86 in PF2e's packs, such as trolls that are only "giant, troll") names no skill in PF2e: all seven Recall Knowledge skills are offered at its normal DC (0.2.2, Angel's call: GM Core leaves the skill to the GM).
-- **The clock set back** (0.2.2): a rest or a harder DC stamped later than the new time starts again from it (`onClockBack`), instead of lasting until the clock catches up.
+- **The clock set back** (0.2.2): a rest or a harder DC still running has as long left as before, and one that had ended stays ended (`onClockBack`); before, a rest lasted until the clock caught up.
 ## How it works
 - The public line for "What it is" reads "Ash recalls what Hydra is." (the other sections: "Ash recalls Hydra's weaknesses.").
 - The player's page rolls through PF2e's own action (`rollCheck`: its `use` with `message: { create: false }`) and sends the total and the d20 to the active GM's page (`request` with "attempt"), which checks the sender owns the character, the skill fits (or the Lore ruling it granted), works out the DC (`baseDC` plus the step), the degree (`degreeOf`) and the result (`applyAttempt`), writes the card, posts a public line ("Ash recalls Hydra's weaknesses.") and the GM's whisper, and replies with the player's words.
@@ -67,7 +67,7 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-14) {unit} 0.2.1: lies with notes beside the number (the unit tests).
 
 - (ak-15) {live} {player} 0.2.2: two critical failures on one section, the first lie struck through between them: the second reads differently and the first stays struck.
-- (ak-16) {live} 0.2.2: the world clock set back during a rest: the rest ends 10 minutes after the new time.
+- (ak-16) {live} 0.2.2: the world clock set back during a rest: the rest has as long left as before.
 - (ak-17) {unit} 0.2.2: lies with the other section known, second lies, tiny numbers, no-type creatures, the clock (the unit tests).
 ## Traps
 

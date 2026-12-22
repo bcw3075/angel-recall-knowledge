@@ -372,12 +372,18 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
    * another card now, and the window moves there. False: it moved, and nothing was changed on the old one (0.2.2). */
   async follow() {
     if (!this.follows || !this.actor || kindOf(this.actor) === this.kind) return true;
-    const { token, actor, loreDirty, loreDraft } = this, keep = { asPlayer: this.asPlayer, picked: this.picked, charId: this.charId, choice: this.choice, message: this.message };
-    await this.close();
-    const app = await openCard({ token, actor });
-    if (app) { Object.assign(app, keep, loreDirty ? { loreDirty, loreDraft } : {}); app.render(); }   /* the question, and unsaved Lore, move with it */
+    await this.moveTo();
     if (game.user.isGM) ui.notifications.info("This creature uses another card now; here it is.");
     return false;
+  }
+
+  /* the window closes and opens again on another card of its creature: the question, and unsaved Lore, move with it */
+  async moveTo(kind) {
+    const { token, actor, loreDirty, loreDraft } = this, keep = { asPlayer: this.asPlayer, picked: this.picked, charId: this.charId, choice: this.choice, message: this.message };
+    await this.close();
+    const app = await openCard({ token, actor, ...(kind ? { kind } : {}) });
+    if (app) { Object.assign(app, keep, loreDirty ? { loreDirty, loreDraft } : {}); app.render(); }
+    return app;
   }
 
   /* own card / share the compendium entry's: a flag on the world actor; the window reopens on the new card */
@@ -389,9 +395,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       /* `kindBy`: the GM chose it, so a copy keeps the choice too (review round 3, R3-1) */
       await base.update({ [`flags.${ID}.kind`]: how === "own" ? "own" : sourceOf(this.actor), [`flags.${ID}.kindAuto`]: false, [`flags.${ID}.kindBy`]: "gm" });
     } catch (e) { console.error(`${ID} |`, e); ui.notifications.error("That change failed (the console says why)."); return; }
-    const { token, actor } = this;
-    await this.close();
-    await openCard({ token, actor });
+    await this.moveTo();
   }
 
   async setOff(on) {
@@ -433,7 +437,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
         res = r ? await request("attempt", { ...base, ...r }) : { text: "The roll was cancelled." };
       }
       this.message = res?.text ?? null;
-      if (res?.cardKind && res.cardKind !== this.kind) { const { token, actor, message } = this; await this.close(); const app = await openCard({ token, actor, kind: res.cardKind }); if (app) { app.message = message; app.render(); } return; }
+      if (res?.cardKind && res.cardKind !== this.kind) { await this.moveTo(res.cardKind); return; }
     } catch (e) {
       console.error(`${ID} |`, e);
       this.message = "The roll failed (the console says why).";

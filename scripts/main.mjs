@@ -38,7 +38,7 @@ Hooks.once("ready", () => {
     resolveActor,
   };
   if (game.users.activeGM?.isSelf) {
-    migrate().then(onClockBack).catch(e => console.error(`${ID} |`, e));
+    migrate().then(() => onClockBack()).catch(e => console.error(`${ID} |`, e));
     /* PF2e and PF2e HUD names the module leans on: one warning when one has moved */
     const missing = missingShapes();
     if (missing.length) {
@@ -49,7 +49,7 @@ Hooks.once("ready", () => {
 });
 
 Hooks.on("userConnected", (user, connected) => { onUserConnection(user, connected); refreshCards(); });
-Hooks.on("updateWorldTime", (now, delta) => { if (delta < 0) onClockBack().catch(e => console.error(`${ID} |`, e)); if (timeTimer) return; timeTimer = setTimeout(() => { timeTimer = null; refreshCards({ clock: true }); }, 500); });
+Hooks.on("updateWorldTime", (now, delta) => { if (delta < 0) onClockBack(-delta, now).catch(e => console.error(`${ID} |`, e)); if (timeTimer) return; timeTimer = setTimeout(() => { timeTimer = null; refreshCards({ clock: true }); }, 500); });
 
 /* an open card follows its creature (RK-10) */
 Hooks.on("updateActor", (actor, change) => {

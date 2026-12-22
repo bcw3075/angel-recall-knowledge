@@ -57,6 +57,8 @@ for (const src of creatures) {
     const card = newCard({}); card.known = { ...other }; delete card.known[s.key];
     const lie = lieLines(card, s, facts);
     if (lie.some(x => x.text && s.lines.some(l => l.text === x.text))) note("lie that is true", `${src.name}: ${s.key}`);
+    const wide = { physical: ["slashing", "piercing", "bludgeoning"], energy: ["acid", "cold", "electricity", "fire", "sonic", "force", "vitality", "void"] };
+    for (const l of lie) if (l.text && l.type !== "all-damage" && ["weaknesses", "resistances"].includes(s.key) && facts[s.key].some(x => (x.type === "all-damage" || wide[x.type]?.includes(l.type)) && !(x.exceptions ?? []).includes(l.type))) note("lie a wide type makes true", `${src.name}: ${l.text}`);
     if ((s.key === "weaknesses" || s.key === "resistances") && !lie.length) note("no lie made up", `${src.name}: ${s.key}`);
   }
   const sections = Object.fromEntries(built.map(s => [s.key, s.lines.map(l => l.text)]));

@@ -582,11 +582,42 @@ t("0.2.2: Lore added to a card the party knows whole waits to be learned; a rewo
   const e = NOW.newCard({ name: "y" }); e.known.lore = "all"; NOW.setLoreText(e, "First line"); assert.equal(e.known.lore, undefined);
   const g = NOW.newCard({ name: "z" }); g.known.lore = "all"; g.lore = "a\nb"; NOW.setLoreText(g, "a"); assert.equal(g.known.lore, "all");
 });
-t("0.2.2: a clock set back doesn't stretch a rest", async () => {
-  const c = NOW.newCard({ name: "x" }); c.chars.h = { failAt: 90000, lastAt: 90000, tries: 1 }; resetSettings({ k: c });
-  game.time.worldTime = 1000; await ST.onClockBack();
-  try { assert.equal(NOW.charState(cards().k, "h", 1000).restLeft, 600); assert.equal(NOW.charState(cards().k, "h", 1600).resting, false); }
-  finally { game.time.worldTime = 0; }
+t("0.2.2: a clock set back doesn't stretch a rest, nor bring an ended one back", async () => {
+  const mk = () => { const c = NOW.newCard({ name: "x" }); c.chars.h = { failAt: 90000, lastAt: 90000, tries: 1 }; c.chars.i = { failAt: 1000, lastAt: 1000, tries: 4 }; resetSettings({ k: c }); };
+  const rest = (who, at) => NOW.charState(cards().k, who, at);
+  try {
+    mk(); game.time.worldTime = 500; await ST.onClockBack(89600);   /* it was 90100: "h" 100 seconds into the rest, "i" long done */
+    assert.equal(rest("h", 500).restLeft, 500); assert.equal(rest("h", 1000).resting, false); assert.equal(rest("i", 500).resting, false); assert.equal(rest("i", 500).step, 0);
+    mk(); game.time.worldTime = 500; await ST.onClockBack();   /* how far is unknown */
+    assert.equal(rest("h", 500).restLeft, 600);
+  } finally { game.time.worldTime = 0; }
+});
+t("0.2.2: a made-up type is never one a wide type takes in", () => {
+  const no = { weaknesses: [], immunities: [], level: 5 }, sec = lines => ({ key: "resistances", lines });
+  for (let k = 0; k < 40; k++) {
+    const r = k / 40, phys = { ...no, resistances: [{ type: "physical", value: 5, exceptions: ["piercing"] }] };
+    const l = NOW.lieLines(NOW.newCard({}), sec([{ id: "r-physical", text: "Resistance: physical 5" }]), phys, () => r)[0]; assert.ok(!["slashing", "bludgeoning"].includes(l.type), l.text);
+  }
+  const all = { ...no, resistances: [{ type: "all-damage", typeLabel: "all damage", value: 7, exceptions: [] }] }, line = [{ id: "r-all-damage", text: "Resistance: all damage 7" }];
+  assert.equal(NOW.lieLines(NOW.newCard({}), sec(line), all)[0].text, "Resistance: all damage 4");
+  assert.match(NOW.lieLines(NOW.newCard({}), { key: "weaknesses", lines: [] }, all)[0].text, /^Weakness: /);
+});
+t("0.2.2: a learned line the creature no longer has: the list says what the card shows", () => {
+  const c = NOW.newCard({ name: "x" }); c.known.abilities = ["gone"]; NOW.recordSeen(c, [{ key: "abilities", lines: [{ id: "new", text: "New" }] }]);
+  assert.equal(NOW.partyState(c, "abilities", 1), "hidden");
+});
+t("0.2.2: constant spells' effects are its own; its spell Fly doesn't hide the effect Fly; forms that are off give nothing", () => {
+  const actor = (items, src = {}) => ({ _source: { system: { attributes: { speed: { value: 25, otherSpeeds: [] } }, perception: { senses: [] }, traits: { value: [], size: { value: "med" } }, ...src } }, items });
+  const fly = { type: "effect", name: "Spell Effect: Fly", system: { rules: [{ key: "BaseSpeed", selector: "fly", value: 30 }] } }, v = { value: 30, source: "Fly" };
+  assert.equal(FX.lentBy(actor([fly, { type: "spell", name: "Fly" }])).speed("fly", v), 0);
+  assert.equal(FX.lentBy(actor([fly, { type: "spell", name: "Fly (Constant)" }])).speed("fly", v), 30);
+  const big = { type: "effect", name: "Spell Effect: Enlarge", system: { rules: [{ key: "CreatureSize", value: "large" }] } };
+  const form = on => ({ type: "action", name: "Change Shape", rules: [{ key: "CreatureSize", sourceIndex: 0, test: () => on }], _source: { system: { rules: [{ key: "CreatureSize", value: "large" }] } } });
+  assert.equal(FX.lentBy(actor([big, form(false)])).size("lg"), "med"); assert.equal(FX.lentBy(actor([big, form(true)])).size("lg"), "lg");
+  /* PF2e took the merged type off the live rule */
+  const own = { type: "action", name: "Fiery", rules: [{ key: "Resistance", type: [], value: 10, sourceIndex: 0, test: () => true }], _source: { system: { rules: [{ key: "Resistance", type: ["fire"], value: 10 }] } } };
+  const eff = { type: "effect", name: "Spell Effect: Resist", system: { rules: [] } };
+  assert.equal(FX.lentBy(actor([eff, own], { attributes: { resistances: [{ type: "fire", value: 5 }] } })).iwr("resistances", [{ type: "fire", value: 10, source: "Spell Effect: Resist" }])[0].value, 10);
 });
 t("0.2.2: Hide takes a lie away with the section", async () => {
   const g = goblin("gwh", "Goblin Warrior"); uuids.set(g.uuid, g); uuids.set(SRC, { name: "Goblin Warrior" });

@@ -151,7 +151,8 @@ export function recordSeen(c, sections, head = "") {
   for (const s of sections ?? []) {
     c.total[s.key] = s.lines.length;
     const lines = s.lines.filter(l => lineKnown(c, s.key, l.id)).map(l => (l.desc ? { id: l.id, text: l.text, desc: l.desc } : { id: l.id, text: l.text }));
-    if (lines.length || sectionAll(c, s.key)) c.seen[s.key] = lines;
+    /* none left of what it learned: kept as none, so the counts agree with the card */
+    if (lines.length || c.known?.[s.key]?.length) c.seen[s.key] = lines;
   }
   c.head = c.identified ? String(head ?? "") : "";
   return c;
@@ -189,6 +190,9 @@ const COMMON_TYPES = ["fire", "cold", "electricity", "acid", "sonic", "slashing"
 const IWR_MIN = [1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 export const lieValue = level => IWR_MIN[Math.min(25, Math.max(0, Math.round(Number(level ?? 0)) + 1))];
 const SWAP = { piercing: "slashing", slashing: "bludgeoning", bludgeoning: "piercing", fire: "cold", cold: "fire", electricity: "acid", acid: "electricity", sonic: "force", force: "sonic", poison: "acid", mental: "sonic", spirit: "force", vitality: "void", void: "vitality" };
+/* the wide types and what each takes in (PF2e's own groups): "resistance to physical" is a resistance to slashing too */
+const WIDE = { physical: ["slashing", "piercing", "bludgeoning"], energy: ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"] };
+const covers = (list, type) => (list ?? []).some(x => x.type === type || ((x.type === "all-damage" || WIDE[x.type]?.includes(type)) && !(x.exceptions ?? []).includes(type)));
 const pick = (a, rng) => (a.length ? a[Math.floor(rng() * a.length) % a.length] : undefined);
 
 /* Lines of a lie: { id } for a true line the party knows, { text } for a false one. */
@@ -197,7 +201,9 @@ export function lieLines(card, section, facts, rng = Math.random) {
   const known = section.lines.filter(l => lineKnown(card, key, l.id)).map(l => ({ id: l.id }));
   const unknown = section.lines.filter(l => !lineKnown(card, key, l.id));
   const fake = [];
-  const present = new Set([...(facts.weaknesses ?? []), ...(facts.resistances ?? []), ...(facts.immunities ?? [])].map(x => x.type));
+  /* a wide type counts where it would make the lie true; "resists all damage" and "weak to fire" can both be so, and only one is a lie */
+  const exact = (list, type) => (list ?? []).some(x => x.type === type);
+  const present = { has: type => covers(facts[key], type) || exact(facts.weaknesses, type) || exact(facts.resistances, type) || covers(facts.immunities, type) };
   /* a type the party knows anything true about (in either section) is never used for a lie */
   /* (only a line it really has: a section known whole says yes to any id, and then no lie was ever made up, 0.2.2) */
   const hasIt = (list, type) => (list ?? []).some(x => x.type === type);
@@ -208,17 +214,20 @@ export function lieLines(card, section, facts, rng = Math.random) {
    * "Weakness: fire" and "Resistance: fire" side by side (RK-1) */
   const used = new Set(Object.entries(card.lies ?? {}).flatMap(([, l]) => [...(l?.lines ?? []), ...(l?.past ?? [])]).map(l => l.type).filter(Boolean));
   const free = t => !toldOf(t) && !used.has(t);
+  const madeUp = word => { const t = pick(COMMON_TYPES.filter(x => !present.has(x) && free(x)), rng); if (t) fake.push({ text: `${word}: ${t} ${lieValue(facts.level)}`, type: t }); return !!t; };
+  /* weak or resistant to everything: no type would be false, so the lie is a wrong number (0.2.2) */
+  const wrongNumber = (word, id) => { for (const x of facts[key] ?? []) if (x.type === "all-damage" && !lineKnown(card, key, id + x.type)) fake.push({ text: `${word}: ${x.typeLabel ?? x.type} ${Number(x.value) > 3 + n ? Number(x.value) - 3 - n : Number(x.value) + 3 + n}`, type: x.type }); };
   if (key === "weaknesses") {
-    const inv = (facts.resistances ?? []).filter(r => r.invertible && free(r.type) && !(facts.weaknesses ?? []).some(w => w.type === r.type)); /* weak and resistant to one type: that would be true (0.2.2) */
+    const inv = (facts.resistances ?? []).filter(r => r.invertible && free(r.type) && !covers(facts.weaknesses, r.type)); /* weak and resistant to one type: that would be true (0.2.2) */
     const r = pick(inv, rng);
     if (r) fake.push({ text: `Weakness: ${r.typeLabel ?? r.type} ${r.value ?? lieValue(facts.level)}`, type: r.type });
-    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x) && free(x)), rng); if (t) fake.push({ text: `Weakness: ${t} ${lieValue(facts.level)}`, type: t }); }
+    else if (!madeUp("Weakness")) wrongNumber("Weakness", "w-");
   } else if (key === "resistances") {
-    const inv = (facts.weaknesses ?? []).filter(w => w.invertible && free(w.type) && !(facts.resistances ?? []).some(r => r.type === w.type));
+    const inv = (facts.weaknesses ?? []).filter(w => w.invertible && free(w.type) && !covers(facts.resistances, w.type));
     const w = pick(inv, rng);
     if (w) fake.push({ text: `Resistance: ${w.typeLabel ?? w.type} ${w.value}`, type: w.type });
     /* nothing to turn round: a made-up resistance, as for weaknesses (RK-16: "Nothing notable" would be true) */
-    else { const t = pick(COMMON_TYPES.filter(x => !present.has(x) && free(x)), rng); if (t) fake.push({ text: `Resistance: ${t} ${lieValue(facts.level)}`, type: t }); }
+    else if (!madeUp("Resistance")) wrongNumber("Resistance", "r-");
   } else {
     for (const l of unknown) {
       const d = l.data ?? {};
@@ -277,11 +286,17 @@ export function setLoreText(c, text) {
   return c;
 }
 
-/* The world clock was set back: a rest or a harder DC stamped later than now starts from now, else it would last until the clock had caught
- * up again (days, after a calendar change) (0.2.2). Changes the cards in place; true when anything changed. */
-export function clockSetBack(all, now) {
+/* The world clock was set back by `back` seconds: a rest or a harder DC still running has as long left as before, and one that had already
+ * ended stays ended. Else a stamp from before the change would last until the clock had caught up again (days, after a calendar change).
+ * `back` unknown (the change was made while the module was off): a stamp later than now starts from now. Changes the cards in place; true
+ * when anything changed. (0.2.2) */
+export function clockSetBack(all, now, back = null) {
   let changed = false;
-  for (const c of Object.values(all ?? {})) for (const ch of Object.values(c?.chars ?? {})) for (const k of ["failAt", "lastAt"]) if (ch[k] > now) { ch[k] = now; changed = true; }
+  for (const c of Object.values(all ?? {})) for (const ch of Object.values(c?.chars ?? {})) for (const k of ["failAt", "lastAt"]) {
+    if (ch[k] == null || (back === null && !(ch[k] > now))) continue;
+    if (back !== null && now + back - ch[k] >= REST_SECONDS) delete ch[k]; else ch[k] = back === null ? now : Math.min(now, ch[k] - back);
+    changed = true;
+  }
   return changed;
 }
 

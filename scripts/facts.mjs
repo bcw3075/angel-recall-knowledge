@@ -102,20 +102,31 @@ export function tempPart(stat, actor) {
   return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
 }
 
+/* the plain damage types among an entry's exceptions (an exception can also be a definition of its own) */
+const plainTypes = list => (list ?? []).filter(e => typeof e === "string");
+
 /* What an effect or condition on the creature has given it for now (a spell's fire resistance, darkvision, a fly Speed, a trait, a size) is
  * taken back out too (0.2.2): PF2e writes each into the creature's own lists, naming the item it came from (`source`). `lent(x)`: x came
  * from an effect. A value of its own that an effect has raised goes back to the typed one. A trait and a size name no source, so the
  * effects' own rules are read. */
 export function lentBy(actor) {
-  const isEffect = i => i.type === "effect" || i.type === "condition";
   const all = actor?.items?.filter?.(() => true) ?? [];
-  const effects = all.filter(isEffect), others = all.filter(i => !isEffect(i));
-  const rulesOf = list => list.flatMap(i => (i.rules?.length ? i.rules : i.system?.rules) ?? []).filter(r => r && !r.ignored);
   const short = n => String(n).replace(/^[^:]+:\s*/, "").replace(/\s*\(.*\)$/, "");
+  /* a stat block with a constant spell carries that spell's effect, and nothing typed ("Fly (Constant)": no fly Speed on the sheet): its own */
+  const constant = new Set(all.filter(i => i.type === "spell" && /\(.*constant.*\)\s*$/i.test(i.name ?? "")).map(i => short(i.name)));
+  const isEffect = i => (i.type === "effect" || i.type === "condition") && !constant.has(short(i.name));
+  const effects = all.filter(isEffect), others = all.filter(i => !isEffect(i));
+  /* only the rules at work now (an enlarged form that isn't on gives nothing); PF2e empties a live rule's list of types as it merges them
+   * into the creature's, so the types are read from the item as saved */
+  const active = r => { try { return typeof r.test === "function" ? r.test() : true; } catch { return true; } };
+  const rulesOf = list => list.flatMap(i => {
+    const saved = i._source?.system?.rules ?? i.system?.rules ?? [];
+    return i.rules?.length ? i.rules.filter(r => r && !r.ignored && active(r)).map(r => ({ ...(saved[r.sourceIndex] ?? r), label: r.label })) : saved;
+  });
   const rules = rulesOf(effects), ownRules = rulesOf(others);
   /* an effect is known by its name, its short name or its rule's own label; a name one of the creature's own abilities has too says nothing */
   const names = new Set([...effects.flatMap(i => (i.name ? [i.name, short(i.name)] : [])), ...rules.map(r => r.label).filter(Boolean)]);
-  for (const i of others) if (i.name) names.delete(i.name);
+  for (const i of others) if (i.name && i.type !== "spell") names.delete(i.name);   /* its spell "Fly" isn't an ability: cast, it is the effect */
   const src = actor?._source?.system ?? {};
   const lent = x => !!x?.source && names.has(x.source);
   const has = (v, t) => (Array.isArray(v) ? v.includes(t) : v === t);
@@ -137,12 +148,15 @@ export function lentBy(actor) {
       const typed = (src.attributes?.[key] ?? []).filter(o => same(o, x)), given = ownRules.filter(r => r.key === KEY[key] && has(r.type, x.type));
       if (key === "immunities") return typed.length || given.length ? [x] : [];
       const value = best(typed.map(o => o.value), given.map(r => r.value), x.value);
-      return value === undefined ? [] : [{ type: x.type, value, label: relabel(x.label, x.value, value), typeLabel: x.typeLabel }];
+      return value === undefined ? [] : [{ type: x.type, value, label: relabel(x.label, x.value, value), typeLabel: x.typeLabel, exceptions: x.exceptions }];
     }),
     senses: list => (list ?? []).flatMap(x => {
       if (!lent(x) || ownRules.some(r => r.key === "Sense" && r.selector === x.type)) return [x];
       const typed = (src.perception?.senses ?? []).find(o => o.type === x.type);
-      return typed ? [{ type: x.type, label: relabel(x.label, x.range, typed.range) }] : [];
+      if (!typed) return [];
+      /* PF2e's own words for the typed one: its range and how sharp it is */
+      let label; try { label = typeof x.toObject === "function" ? new x.constructor({ type: typed.type, acuity: typed.acuity, range: typed.range, source: null }, { parent: x.parent }).label : null; } catch { label = null; }
+      return [{ type: x.type, label: label ?? relabel(x.label, x.range, typed.range) }];
     }),
     speed: (k, v) => {
       if (!lent(v)) return v.value;
@@ -343,9 +357,9 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
     acNote: besides(source.attributes?.ac?.details ?? s.attributes?.ac?.details),
     saveNotes: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, besides((source.saves?.[k] ?? s.saves?.[k])?.saveDetail)]).filter(([, v]) => v)),
     allSaves: s.attributes?.allSaves?.value ?? "",
-    weaknesses: own_.iwr("weaknesses", attrs.weaknesses).map(w => ({ type: w.type, value: w.value, label: w.label ?? `${w.type} ${w.value}`, typeLabel: w.typeLabel ?? w.type, invertible: w.type in resT })),
-    resistances: own_.iwr("resistances", attrs.resistances).map(r => ({ type: r.type, value: r.value, label: r.label ?? `${r.type} ${r.value}`, typeLabel: r.typeLabel ?? r.type, invertible: r.type in weakT })),
-    immunities: own_.iwr("immunities", attrs.immunities).map(i => ({ type: i.type, label: i.label ?? i.type, typeLabel: i.typeLabel ?? i.type, invertible: i.type in weakT })),
+    weaknesses: own_.iwr("weaknesses", attrs.weaknesses).map(w => ({ type: w.type, value: w.value, label: w.label ?? `${w.type} ${w.value}`, exceptions: plainTypes(w.exceptions), typeLabel: w.typeLabel ?? w.type, invertible: w.type in resT })),
+    resistances: own_.iwr("resistances", attrs.resistances).map(r => ({ type: r.type, value: r.value, label: r.label ?? `${r.type} ${r.value}`, exceptions: plainTypes(r.exceptions), typeLabel: r.typeLabel ?? r.type, invertible: r.type in weakT })),
+    immunities: own_.iwr("immunities", attrs.immunities).map(i => ({ type: i.type, label: i.label ?? i.type, exceptions: plainTypes(i.exceptions), typeLabel: i.typeLabel ?? i.type, invertible: i.type in weakT })),
     abilities, reactions, attacks, spells,
     perception: per ? steady(per, per.mod) : s.perception?.mod ?? null, senses, speeds: speedsOf(actor, steady, own_),
     speedNote: besides(source.attributes?.speed?.details ?? s.attributes?.speed?.details),

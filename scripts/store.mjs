@@ -118,10 +118,9 @@ function mutate(fn) {
 }
 
 /* the world clock went back (or was back at the world's start): on the active GM's page only */
-export async function onClockBack() {
-  const now = game.time.worldTime;
-  if (!isActiveGM() || !clockSetBack(foundry.utils.deepClone(cards()), now)) return;
-  await mutate(async all => ({ write: clockSetBack(all, now) }));
+export async function onClockBack(back = null, now = game.time.worldTime) {
+  if (!isActiveGM() || !clockSetBack(foundry.utils.deepClone(cards()), now, back)) return;
+  await mutate(async all => ({ write: clockSetBack(all, now, back) }));
 }
 
 /* ---- DCs ---- */
