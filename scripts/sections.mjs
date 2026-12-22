@@ -61,9 +61,20 @@ export function attackText(a) {
   return `${a.ranged ? "Ranged" : "Melee"} ${a.name} ${sign(a.bonus)}${range}${traits}${dmg ? `, ${dmg}` : ""}${fx}`;
 }
 
-export function savesText(saves) {
-  return ["fortitude", "reflex", "will"].filter(s => saves?.[s] != null).map(s => `${{ fortitude: "Fort", reflex: "Ref", will: "Will" }[s]} ${sign(saves[s])}`).join(", ");
+/* "Fort +9 (+11 vs. Grapple or Shove), Ref +5, Will +7": `notes` are the stat block's own words beside a save */
+export function savesText(saves, notes = {}) {
+  return ["fortitude", "reflex", "will"].filter(s => saves?.[s] != null).map(s => `${{ fortitude: "Fort", reflex: "Ref", will: "Will" }[s]} ${sign(saves[s])}${notes?.[s] ? ` (${notes[s]})` : ""}`).join(", ");
 }
+export const acText = (ac, note) => `AC ${ac}${note ? ` (${note})` : ""}`;
+/* "Athletics +4 (+6 to Swim)", "Crafting +9 (Repair only)"; `by` moves every number (a lie's) */
+export function skillsText(skills, by = 0) {
+  return `Skills: ${list((skills ?? []).map(s => {
+    const more = [...(s.special ?? []).map(x => `${sign(Number(x.mod) + by)} ${x.label}`), s.note].filter(Boolean).join("; ");
+    return `${s.label} ${sign(Number(s.mod) + by)}${more ? ` (${more})` : ""}`;
+  }))}`;
+}
+/* "Speed 25 feet, swim 15 feet; swamp stride" */
+export const speedText = (speeds, note) => `Speed ${[list(speeds), note].filter(Boolean).join("; ")}`;
 
 export function spellText(e) {
   const head = [e.name, e.dc != null ? `DC ${e.dc}` : null, e.attack != null ? `attack ${sign(e.attack)}` : null].filter(Boolean).join(" ");
@@ -82,8 +93,8 @@ export function buildSections(f) {
   if (traitWords.length) add("identity", "traits", `Traits: ${list(traitWords)}`, { data: { traits: f.traits ?? [], rarity: f.rarity } });
   if (f.about) add("identity", "about", f.about);
 
-  const def = [`AC ${f.ac}`, savesText(f.saves), f.allSaves].filter(Boolean).join("; ");
-  add("defences", "ac", def, { data: { ac: f.ac, saves: f.saves, allSaves: f.allSaves } });
+  const def = [acText(f.ac, f.acNote), savesText(f.saves, f.saveNotes), f.allSaves].filter(Boolean).join("; ");
+  add("defences", "ac", def, { data: { ac: f.ac, acNote: f.acNote, saves: f.saves, allSaves: f.allSaves } });
   if (f.hp != null) add("defences", "hp", `HP ${f.hp}${f.hpDetails ? ` (${f.hpDetails})` : ""}${f.hardness ? `; Hardness ${f.hardness}` : ""}`, { data: { hp: f.hp, hpDetails: f.hpDetails, hardness: f.hardness } });
 
   for (const w of f.weaknesses ?? []) add("weaknesses", `w-${w.type}`, `Weakness: ${w.label}`, { data: w });
@@ -97,9 +108,9 @@ export function buildSections(f) {
   for (const e of f.spells ?? []) add("spells", `s-${slugOf(e.name)}`, spellText(e), { data: e });
 
   if (f.perception != null) add("senses", "perception", `Perception ${sign(f.perception)}${f.senses?.length ? `; ${list(f.senses)}` : ""}`, { data: { perception: f.perception, senses: f.senses } });
-  if (f.speeds?.length) add("senses", "speed", `Speed ${list(f.speeds)}`, { data: { speeds: f.speeds } });
+  if (f.speeds?.length || f.speedNote) add("senses", "speed", speedText(f.speeds, f.speedNote), { data: { speeds: f.speeds, note: f.speedNote } });
 
-  if (f.skills?.length) add("skills", "skills", `Skills: ${list(f.skills.map(s => `${s.label} ${sign(s.mod)}`))}`, { data: { skills: f.skills } });
+  if (f.skills?.length) add("skills", "skills", skillsText(f.skills), { data: { skills: f.skills } });
   if (f.languages?.length) add("skills", "languages", `Languages: ${list(f.languages)}`);
 
   /* keyed by the text itself, so adding or removing a line never moves what the party knows */

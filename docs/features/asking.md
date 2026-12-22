@@ -29,6 +29,7 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - **A critical failure with nothing false to tell is the truth** (0.2.0, RK-16, Angel's call): when the lie would say exactly what the section says (a creature with no spells: "Nothing notable"), the section is recorded as known, the player reads it like a success as always, and the GM's whisper says "there was nothing false to say: the party was told the truth"; the critical-failure lock stays. Before, the GM was told the party believed a lie that was true, and the section was marked as holding a lie.
 
 - **The roll stays secret** (Rhea, 2026-12-05, 0.1.1, asked after a player at the table said he couldn't see his roll): the roller sees only the public line; the total and d20 stay in the GM's whisper, as the rules make Recall Knowledge a secret check and a shown nat 1 would give a lie away. PF2e's roll dialog's Roll Visibility (Blind by default for Recall Knowledge) doesn't matter here: the module posts no PF2e roll card.
+- **A lie about AC, skills or speed leaves out the true small print** (0.2.1): the notes added to the card would be a truth inside the lie; a creature with only a speed note gets no speed lie.
 
 ## How it works
 - The public line for "What it is" reads "Ash recalls what the Hydra is." (the other sections: "Ash recalls the Hydra's weaknesses.").
@@ -58,6 +59,7 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-11) {live} {player} A Lore question lapses for the player when the GM's page reloads (no endless wait).
 - (ak-12) {unit} The 0.2.0 lie rules: two lies never share a damage type; resistances, a single speed and traits always lie; a lie with nothing false is recorded as the truth (the unit tests).
 - (ak-13) {live} {player} A try about a token on another scene than the player's is refused; a Lore question about a creature kept off the cards is refused at once.
+- (ak-14) {unit} 0.2.1: lies with notes beside the number (the unit tests).
 
 ## Traps
 

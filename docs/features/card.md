@@ -25,6 +25,10 @@ The card window: the creature's whole stat block, every section the party hasn't
 - **The card follows its creature** (0.2.0, RK-10): an open card reads the creature again when it or its items change, and closes on players' pages when the GM keeps it off the cards; a deleted creature's open card goes on from what the card kept.
 - **More of the stat block, as PF2e prints it** (0.2.0): persistent, splash and precision damage keep that word (RK-4); the Skills line has the creature's Lores and leaves out the untrained skills PF2e adds (RK-7); innate spells show their uses a day, "(×3)" (RK-17; at will and constant are in PF2e's own names); an attack effect with no name shows its slug (RK-8); the "about" text is cut at a sentence end with "…" (RK-20).
 - **The name** shows to players only once the creature is identified (any success); until then "Unknown creature", "Level ?".
+- **A prepared caster's spells come from its slots** (0.2.1): under the rank of the slot they are in (Dispel Magic in a 4th-rank slot is there, not under 2nd), twice when prepared twice ("×2"), used slots too (what it is, not how it is doing). Spells it knows but has in no slot are a last list, "Not prepared". A spontaneous caster's ranks say how many slots it has.
+- **Rituals** (0.2.1): their own line with their DC (they belong to no spellcasting entry, so they were missing).
+- **The stat block's small print** (0.2.1): situational bonuses and notes beside AC, saves, speed and skills ("Fort +9 (+11 vs. Grapple or Shove)", "Athletics +4 (+6 to Swim)"), and an entry with no spell attack or no DC leaves it out in place of "+0".
+- **DCs in a learned ability are shown** (0.2.1, from rk-4 "Exact numbers is fine for this"): PF2e takes DCs out of texts on a player's page unless its Show DCs setting is on; a learned ability's text now keeps them. One its author marked for the GM only stays hidden.
 
 ## How it works
 - `openCard({ token | actor, roller, statistic })` keeps one window per kind (`apps`), redrawn when the `cards` setting changes. `_renderHTML` reads the creature's facts once (`readFacts`; again when the GM's Lore changes) and builds the sections (`buildSections`); `sectionView` (rules.mjs) says what a player sees of each.
@@ -57,7 +61,11 @@ The card window: the creature's whole stat block, every section the party hasn't
 - (cd-10) {live} A strike with persistent damage reads "persistent" on the card; a creature with a Lore lists it under Skills; an innate spell with 3 uses reads "(×3)"; a raised shield doesn't change the AC shown.
 - (cd-11) {live} {player} An open card redraws when the GM edits its creature, and closes on Test Player's page when the GM ticks "Keep it off the cards".
 - (cd-12) {unit} Kept text, counts, steady numbers, Lores, uses, cut text (the unit tests).
+- (cd-13) {live} 0.2.1: a prepared caster (Lich) lists each spell under its slot's rank; a creature with rituals shows them; a skill with a special bonus shows it.
+- (cd-14) {live} {player} 0.2.1: a learned ability with a save shows its DC to Test Player with Show DCs off; a hidden section still holds no text.
+- (cd-15) {unit} 0.2.1: slots, rituals, notes, empty DCs, DCs in texts (the unit tests); `tools/test/packs.mjs` runs every creature of PF2e's packs through the card.
 
 ## Traps
 
 ## Open items
+- A strike's own description ("Carried by one guard only") isn't on the card: PF2e shows it to GMs only.

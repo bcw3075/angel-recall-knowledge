@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
 import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
 import { kindOf, namedFor, handleEdit, handleAttempt, cards, settleKind, migrate, onActorDeleted, grantLore } from "../../scripts/store.mjs";
-import { readFacts, plain, cutText, unlink, tempPart } from "../../scripts/facts.mjs";
+import { readFacts, plain, cutText, unlink, tempPart, withDCs } from "../../scripts/facts.mjs";
 import "../../scripts/card.mjs";
 import "../../scripts/list.mjs";
 import "../../scripts/lore.mjs";
@@ -314,6 +314,59 @@ t("RK-17: an innate spell's uses a day", async () => {
   const sp = (name, max, cantrip = false) => ({ name, isCantrip: cantrip, rank: 4, system: { location: { value: "e1", uses: { value: max, max } } } });
   const f = await readFacts(npc({ entries: [{ id: "e1", name: "Divine Innate Spells", system: { prepared: { value: "innate" }, spelldc: { dc: 20, value: 12 } } }], spells: [sp("Chain Lightning", 3), sp("Heal (At Will)", 1), sp("Fly", 1)] }));
   assert.deepEqual(f.spells[0].ranks[0].spells, ["Chain Lightning (×3)", "Heal (At Will)", "Fly"]);
+});
+/* 0.2.1: the bug list of 2026-12-22 (RK1 to RK4 there), expected answers from PF2e's own stat blocks */
+t("0.2.1: prepared spells show at their slot's rank, and as often as they are prepared", async () => {
+  const sp = (id, name, rank, cantrip = false) => ({ id, name, rank, isCantrip: cantrip, system: { location: { value: "e1" } } });
+  const slot = (...ids) => ({ prepared: ids.map(id => ({ id, expended: id === "blizz" })) });
+  const entry = { id: "e1", name: "Arcane Prepared Spells", system: { prepared: { value: "prepared" }, spelldc: { dc: 36, value: 28 }, slots: { slot0: slot("shield"), slot4: slot("dispel", "blizz", "blizz"), slot3: slot("barrage", null) } } };
+  const f = await readFacts(npc({ entries: [entry], spells: [sp("shield", "Shield", 1, true), sp("dispel", "Dispel Magic", 2), sp("barrage", "Force Barrage", 1), sp("blizz", "Howling Blizzard", 4), sp("spare", "Fly", 4)] }));
+  assert.equal(buildSections({ ...facts, spells: f.spells }).find(s => s.key === "spells").lines[0].text, "Arcane Prepared Spells DC 36 attack +28; 4th: Dispel Magic, Howling Blizzard (×2); 3rd: Force Barrage; Cantrips: Shield; Not prepared: Fly");
+  /* nothing in its slots: the list, by each spell's own rank */
+  const g = await readFacts(npc({ entries: [{ ...entry, system: { ...entry.system, slots: {} } }], spells: [sp("dispel", "Dispel Magic", 2)] }));
+  assert.deepEqual(g.spells[0].ranks, [{ label: "2nd", spells: ["Dispel Magic"] }]);
+  /* a spontaneous caster: how many slots a rank has */
+  const h = await readFacts(npc({ entries: [{ ...entry, system: { ...entry.system, prepared: { value: "spontaneous" }, slots: { slot2: { max: 3, value: 1 } } } }], spells: [sp("dispel", "Dispel Magic", 2)] }));
+  assert.equal(h.spells[0].ranks[0].label, "2nd (3 slots)");
+});
+t("0.2.1: rituals are on the card", async () => {
+  const a = npc({ spells: [{ id: "r", name: "Angelic Messenger", rank: 7, isRitual: true, system: { location: { value: null }, ritual: {} } }] });
+  a.system.spellcasting = { rituals: { dc: 31 } };
+  const f = await readFacts(a);
+  assert.equal(buildSections({ ...facts, spells: f.spells }).find(s => s.key === "spells").lines[0].text, "Rituals DC 31; 7th: Angelic Messenger");
+});
+t("0.2.1: a stat block with no spell attack or DC shows none, elite or not", async () => {
+  const e = (dc, value, elite) => ({ id: "e1", name: "Innate", system: { prepared: { value: "innate" }, spelldc: { dc, value } }, statistic: { dc: { value: dc + elite, modifiers: [] }, check: { mod: value + elite, modifiers: [] } } });
+  const read = async (...x) => { const [s] = (await readFacts(npc({ entries: [e(...x)] }))).spells; return [s.dc, s.attack]; };
+  assert.deepEqual(await read(26, 0, 0), [26, null]); assert.deepEqual(await read(26, 0, 2), [28, null]); assert.deepEqual(await read(0, 0, 2), [null, null]); assert.deepEqual(await read(26, 18, 2), [28, 20]);
+});
+t("0.2.1: the words beside a number: skills, speed, AC, saves", async () => {
+  const a = npc({ skills: { athletics: { label: "Athletics", mod: 6, modifiers: [{ slug: "base", modifier: 4 }, { slug: "elite", modifier: 2 }] }, crafting: { label: "Crafting", mod: 11, modifiers: [] } }, sourceSkills: { athletics: { base: 4, special: [{ base: 6, label: "to Swim" }] }, crafting: { base: 9, note: "Repair only" } } });
+  a._source.system.attributes = { ac: { details: "(26 with shield raised)" }, speed: { details: "swamp stride" } };
+  a._source.system.saves = { will: { saveDetail: "; +1 status to all saves vs. magic" } };
+  a.system.attributes.speed = { value: 25 }; a.system.attributes.ac.value = 24; a.saves = { will: { mod: 9, modifiers: [] } };
+  const text = Object.fromEntries(buildSections(await readFacts(a)).flatMap(s => s.lines.map(l => [l.id, l])));
+  assert.equal(text.skills.text, "Skills: Athletics +6 (+8 to Swim), Crafting +11 (Repair only)");
+  assert.equal(text.speed.text, "Speed 25 feet; swamp stride");
+  assert.equal(text.ac.text, "AC 24 (26 with shield raised); Will +9 (+1 status to all saves vs. magic)");
+  /* the special bonus applying right now (its predicate met) isn't in the plain number */
+  a.skills.athletics = { label: "Athletics", mod: 8, modifiers: [{ slug: "base", modifier: 4 }, { slug: "elite", modifier: 2 }, { slug: "variant", modifier: 2, enabled: true }] };
+  assert.deepEqual((await readFacts(a)).skills[0], { label: "Athletics", mod: 6, special: [{ label: "to Swim", mod: 8 }] });
+  /* a lie about skills keeps the words and moves every number; the AC's and speed's own words would tell the truth beside it */
+  const S2 = buildSections(await readFacts(a));
+  assert.equal(lieLines(newCard({}), S2.find(s => s.key === "skills"), facts, () => 0).find(l => /Skills/.test(l.text ?? "")).text, "Skills: Athletics +3 (+5 to Swim), Crafting +8 (Repair only)");
+  assert.equal(lieLines(newCard({}), S2.find(s => s.key === "senses"), facts, () => 0).find(l => /Speed/.test(l.text ?? "")).text, "Speed 15 feet");
+  assert.equal(lieLines(newCard({}), S2.find(s => s.key === "defences"), facts, () => 0).find(l => /AC/.test(l.text ?? "")).text.split(";")[0], "AC 21");
+  /* only words, no speed: nothing to lie about */
+  a.system.attributes.speed = { value: 0 };
+  assert.equal(lieLines(newCard({}), buildSections(await readFacts(a)).find(s => s.key === "senses"), facts, () => 0).some(l => /Speed/.test(l.text ?? "")), false);
+});
+t("0.2.1: DCs in a learned ability's text are for players too", () => {
+  assert.equal(withDCs("a @Check[reflex|dc:24|basic] save"), "a @Check[reflex|dc:24|basic|showDC:all] save");
+  assert.equal(withDCs("@Check[will|dc:20|showDC:owner]"), "@Check[will|dc:20|showDC:all]");
+  for (const said of ["[[/act escape dc=20]] (DC 20)", "[[/act disable-device dc=22]]{DC 22 Thievery}"]) assert.equal(withDCs(said, true), said);
+  assert.equal(withDCs("@Check[will|dc:20|showDC:gm]"), "@Check[will|dc:20|showDC:gm]");
+  assert.equal(withDCs("[[/act escape dc=20]]", true), "[[/act escape dc=20]] (DC 20)"); assert.equal(withDCs("[[/act escape dc=20]]", false), "[[/act escape dc=20]]");
 });
 t("RK-20 and RKS-5: text is parsed, the GM's secrets left out, and cut at a sentence", () => {
   assert.equal(plain('<p>Seen <b>here</b>.</p><section class="secret"><p>GM only</p></section>'), "Seen here .");

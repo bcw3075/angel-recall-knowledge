@@ -27,7 +27,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import { SECTION_KEYS, sign, savesText, attackText } from "./sections.mjs";
+import { SECTION_KEYS, sign, savesText, attackText, acText, speedText, skillsText } from "./sections.mjs";
 
 /* rk-11, rk-13: a "short rest" is 10 minutes of world time (PF2e has no short rest). */
 export const REST_SECONDS = 600;
@@ -217,7 +217,7 @@ export function lieLines(card, section, facts, rng = Math.random) {
         const saves = { ...(d.saves ?? {}) };
         const order = ["fortitude", "reflex", "will"].filter(s => saves[s] != null).sort((a, b) => saves[a] - saves[b]);
         if (order.length >= 2) { const lo = order[0], hi = order[order.length - 1]; [saves[lo], saves[hi]] = [saves[hi], saves[lo]]; }
-        fake.push({ text: [`AC ${Number(d.ac) - 3}`, savesText(saves), d.allSaves].filter(Boolean).join("; ") });
+        fake.push({ text: [acText(Number(d.ac) - 3), savesText(saves), d.allSaves].filter(Boolean).join("; ") });
       } else if (key === "defences" && l.id === "hp") {
         fake.push({ text: `HP ${Math.max(1, Math.round(Number(d.hp) * 0.7))}${d.hardness ? `; Hardness ${d.hardness}` : ""}` });
       } else if (key === "attacks") {
@@ -228,9 +228,9 @@ export function lieLines(card, section, facts, rng = Math.random) {
         /* only its first speed; a creature with one speed gets it 10 feet slower (RK-16: else the lie is the truth) */
         const sp = (d.speeds ?? []).slice(0, 1);
         if ((d.speeds ?? []).length === 1) sp[0] = String(sp[0]).replace(/(\d+) feet/, (m, n) => `${Math.max(5, Number(n) - 10)} feet`);
-        fake.push({ text: `Speed ${sp.join(", ")}` });
+        if (sp.length) fake.push({ text: speedText(sp) }); /* the true note beside it would be a truth in a lie (0.2.1) */
       } else if (key === "skills" && l.id === "skills") {
-        fake.push({ text: `Skills: ${(d.skills ?? []).map(s => `${s.label} ${sign(Number(s.mod) - 3)}`).join(", ")}` });
+        fake.push({ text: skillsText(d.skills, -3) });
       } else if (key === "identity" && l.id === "traits") {
         /* a false trait that isn't a creature type: the header and the name line show the types */
         const t = pick((facts.falseTraits ?? []).filter(x => !(d.traits ?? []).includes(x)), rng);

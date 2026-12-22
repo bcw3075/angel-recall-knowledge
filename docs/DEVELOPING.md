@@ -8,6 +8,7 @@
 - `scripts/card.mjs`: the card window (player and GM views); `scripts/list.mjs`: "What we know"; `scripts/entry.mjs`: the ways in; `scripts/style.mjs`: the styles, put in the page from code.
 - `scripts/shapes.mjs`: the PF2e and PF2e HUD names the module leans on, checked once at `ready`.
 - `tools/test/unit.mjs`: the unit tests (`node tools/test/unit.mjs`), with `tools/test/stubs.mjs` standing in for Foundry's globals so every script loads; the tests run one after another because they share that stand-in's settings store. `tools/setup/`: page checks run through the bridge's `run_script`. `tools/release-check.py`: the committed zip against the source (run by GitHub on every push, `.github/workflows/tests.yml`).
+- `tools/test/packs.mjs` (0.2.1): every creature of PF2e's own packs through the card, `node tools/test/packs.mjs <pf2e repo>/packs/pf2e`; needs a copy of the PF2e repo, so it is run by hand after a PF2e update or a change to `facts.mjs`.
 - `scripts/ids.mjs` also holds `esc` and `safeKey`, used by every file (one copy each).
 - `NOTICE.md`: the licence notice of PF2e Recall Knowledge Assistant, whose code parts of `rules.mjs`, `lore.mjs` and `roll.mjs` adapt (the notice is in those files too).
 
@@ -28,8 +29,8 @@ The build protocol of `bcw3075/foundry-mod-tools`: `guide start`, guide --diff, 
 <!-- feature-index:start -->
 | Feature | Doc | Owns | Checks |
 |---|---|---|---|
-| asking | `docs/features/asking.md` | scripts/rules.mjs, scripts/roll.mjs, scripts/lore.mjs, scripts/store.mjs | 13 |
-| card | `docs/features/card.md` | scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs | 12 |
-| module | `docs/features/module.md` | scripts/main.mjs, scripts/ids.mjs, scripts/shapes.mjs, module.json, tools/test/unit.mjs, tools/test/stubs.mjs, tools/setup/calendar-off.js, tools/setup/shapes.js, tools/release-check.py, .github/workflows/tests.yml | 5 |
+| asking | `docs/features/asking.md` | scripts/rules.mjs, scripts/roll.mjs, scripts/lore.mjs, scripts/store.mjs | 14 |
+| card | `docs/features/card.md` | scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs | 15 |
+| module | `docs/features/module.md` | scripts/main.mjs, scripts/ids.mjs, scripts/shapes.mjs, module.json, tools/test/unit.mjs, tools/test/stubs.mjs, tools/test/packs.mjs, tools/setup/calendar-off.js, tools/setup/shapes.js, tools/release-check.py, .github/workflows/tests.yml | 5 |
 | ways-in | `docs/features/ways-in.md` | scripts/entry.mjs, scripts/list.mjs | 6 |
 <!-- feature-index:end -->

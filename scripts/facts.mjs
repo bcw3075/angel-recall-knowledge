@@ -91,8 +91,19 @@ export function tempPart(stat, actor) {
   return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
 }
 
+/* What the party has learned is told in exact numbers (rk-4), but PF2e takes the DCs out of a creature's text on a player's page unless its
+ * "Show DCs" setting is on: each check link says that its DC is for everyone, unless its author kept it for the GM; an action link
+ * (`[[/act escape dc=20]]`) can't say so, so there the DC follows as plain words. `hidden`: this page's PF2e would take them out. (0.2.1) */
+export function withDCs(html, hidden) {
+  return String(html ?? "")
+    .replace(/@Check\[((?:[^[\]]|\[[^\]]*\])*)\]/g, (m, body) => (/\|showDC:(?!owner\b)/.test(body) ? m : `@Check[${body.replace(/\|showDC:owner\b/, "")}|showDC:all]`))
+    .replace(/\[\[\/act [^\]]*?\bdc=(\d+)[^\]]*\]\](?:\{[^}]*\})?/g, (m, dc, at, all) =>
+      /* not twice, when its label or the words after it say it already */
+      hidden && !/\bshow-dc=(?!all)/.test(m) && !new RegExp(`\\{[^}]*\\b${dc}\\b`).test(m) && !new RegExp(`^\\s*\\(?DC ${dc}\\b`).test(all.slice(at + m.length)) ? `${m} (DC ${dc})` : m);
+}
 async function enrich(html, actor) {
   if (!html) return "";
+  html = withDCs(html, !game.user.isGM && !game.pf2e?.settings?.metagame?.dcs);
   const TE = foundry.applications.ux.TextEditor.implementation;
   try { return await TE.enrichHTML(html, { rollData: actor.getRollData?.(), secrets: false, relativeTo: actor }); }
   catch (e) { console.warn(`${ID} | enrich failed`, e); return html; }
@@ -130,6 +141,38 @@ function spellName(sp, innate) {
   const max = Number(sp.system.location?.uses?.max ?? 0);
   return innate && !sp.isCantrip && max > 1 && !/\(/.test(sp.name) ? `${sp.name} (×${max})` : sp.name;
 }
+
+/* The same name twice in one rank ("Howling Blizzard" prepared in two slots) is said once, "(×2)", as PF2e's stat blocks do. */
+function tally(names) {
+  const n = new Map();
+  for (const x of names) n.set(x, (n.get(x) ?? 0) + 1);
+  return [...n].map(([x, k]) => (k > 1 && !/\(×\d+\)$/.test(x) ? `${x} (×${k})` : x));
+}
+/* The spells of one entry by rank (0 for cantrips): [{ label, spells }]. A prepared caster's are read from its slots, the rank being the
+ * slot's (Dispel Magic in a 4th-rank slot is a 4th-rank spell, twice prepared is there twice; the spell itself keeps its lowest rank);
+ * a used slot still counts (what it is, not how it is doing). An entry with no slot filled, and every other kind, reads each spell's own
+ * rank; a spontaneous caster's ranks say how many slots it has. (0.2.1) */
+function ranksOf(e, all) {
+  const list = all.filter(sp => sp.system.location?.value === e.id);
+  const kind = e.system.prepared?.value, slots = e.system.slots ?? {}, byRank = new Map();
+  const put = (r, name) => { if (!byRank.has(r)) byRank.set(r, []); byRank.get(r).push(name); };
+  const slotted = kind === "prepared" ? Object.entries(slots).flatMap(([k, s]) => Object.values(s?.prepared ?? {}).map(p => [Number(k.replace(/^slot/, "")), list.find(sp => sp.id === p?.id)])).filter(([r, sp]) => sp && Number.isFinite(r)) : [];
+  for (const [r, sp] of slotted) put(r, sp.name);
+  if (!slotted.length) for (const sp of list) put(sp.isCantrip ? 0 : Number(sp.rank ?? sp.system.level?.value ?? 1), spellName(sp, kind === "innate"));
+  const many = r => { const n = kind === "spontaneous" && r > 0 ? Number(slots[`slot${r}`]?.max ?? 0) : 0; return n > 0 ? ` (${n} slot${n > 1 ? "s" : ""})` : ""; };
+  const out = [...byRank.keys()].sort((a, b) => b - a).map(r => ({ label: r === 0 ? "Cantrips" : `${ordinal(r)}${many(r)}`, spells: tally(byRank.get(r)) }));
+  /* in its book but in no slot (Vordakai's Eclipse Burst): it knows it and can't cast it today */
+  const shown = new Set(slotted.map(([, sp]) => sp.name)), spare = slotted.length ? list.filter(sp => !shown.has(sp.name)).map(sp => sp.name) : [];
+  if (spare.length) out.push({ label: "Not prepared", spells: tally(spare) });
+  return out;
+}
+
+/* A stat block's own words beside a number ("all-around vision", "(+11 vs. traps)", "swamp stride"), as plain text without the brackets
+ * or the ";" they were typed with. */
+const besides = t => {
+  const w = unlink(plain(t)).replace(/^[;,\s]+/, "").trim();
+  return /^\([^()]*\)$/.test(w) ? w.slice(1, -1).trim() : w;
+};
 
 /* `enrich: false` skips the descriptions' enriching (the GM's page working out a try needs only the line
  * ids, the text and the numbers, RK-18); their plain text (`desc`) is still read. */
@@ -170,25 +213,45 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
       effects: (m.system.attackEffects?.value ?? []).map(effectName),
     };
   });
+  const source = actor._source?.system ?? {};
   const spells = (items.spellcastingEntry ?? []).map(e => {
-    const innate = e.system.prepared?.value === "innate";
-    const list = (items.spell ?? []).filter(sp => sp.system.location?.value === e.id);
-    const byRank = new Map();
-    for (const sp of list) { const r = sp.isCantrip ? 0 : Number(sp.rank ?? sp.system.level?.value ?? 1); if (!byRank.has(r)) byRank.set(r, []); byRank.get(r).push(spellName(sp, innate)); }
-    const ranks = [...byRank.keys()].sort((a, b) => b - a).map(r => ({ label: r === 0 ? "Cantrips" : ordinal(r), spells: byRank.get(r) }));
+    const ranks = ranksOf(e, items.spell ?? []);
     const stat = e.statistic;   /* prepared (elite and weak included), else the entry's own numbers */
-    return { name: e.name, dc: stat?.dc?.value != null ? steady(stat.dc, stat.dc.value) : e.system.spelldc?.dc ?? null, attack: stat?.check?.mod != null ? steady(stat.check, stat.check.mod) : e.system.spelldc?.value ?? null, ranks };
+    /* a stat block that gives no spell attack (or no DC) keeps a 0 there, which PF2e still prepares as a number: left out, not "+0" (0.2.1) */
+    const typed = (e._source ?? e).system?.spelldc, has = k => actor.type !== "npc" || !typed || !!Number(typed[k]);
+    return {
+      name: e.name, ranks,
+      dc: !has("dc") ? null : stat?.dc?.value != null ? steady(stat.dc, stat.dc.value) : e.system.spelldc?.dc ?? null,
+      attack: !has("value") ? null : stat?.check?.mod != null ? steady(stat.check, stat.check.mod) : e.system.spelldc?.value ?? null,
+    };
   });
+  /* rituals belong to no spellcasting entry: PF2e keeps them under "rituals", their DC on the creature (0.2.1) */
+  const rituals = (items.spell ?? []).filter(sp => (sp.isRitual ?? !!sp.system.ritual) || sp.system.location?.value === "rituals");
+  if (rituals.length) {
+    const byRank = new Map();
+    for (const sp of rituals) { const r = Number(sp.rank ?? sp.system.level?.value ?? 1); byRank.set(r, [...(byRank.get(r) ?? []), sp.name]); }
+    spells.push({ name: "Rituals", dc: Number(s.spellcasting?.rituals?.dc) || null, attack: null, ranks: [...byRank.keys()].sort((a, b) => b - a).map(r => ({ label: ordinal(r), spells: tally(byRank.get(r)) })) });
+  }
   const per = actor.perception ?? null;
   const senses = (s.perception?.senses ?? []).map(x => x.label ?? x.type).filter(Boolean);
   if (s.perception?.details) senses.push(plain(s.perception.details));
   /* the creature's own skills and its Lores (RK-7: an NPC's Lore is a lore item, only in the prepared
    * `actor.skills`, with `lore: true`, read live 2026-12-18); untrained skills PF2e adds are left out */
   const own = new Set(Object.keys(actor._source?.system?.skills ?? {}));
+  /* its special bonuses ("+6 to Swim") and note ("Repair only"), as the stat block prints them (0.2.1): each keeps its distance from
+     the skill's typed number, so elite and weak move it too; one that applies right now is not in the plain bonus */
+  const skillOf = (k, label, now, st) => {
+    const typed = source.skills?.[k] ?? s.skills?.[k] ?? {}, base = Number(typed.base ?? 0);
+    const on = (st?.modifiers ?? []).filter(m => m.slug === "variant" && m.enabled && !m.ignored).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
+    const mod = now - on;
+    const special = (typed.special ?? []).filter(x => x?.label && Number.isFinite(Number(x.base))).map(x => ({ label: besides(x.label), mod: mod + Number(x.base) - base }));
+    const note = besides(typed.note);
+    return { label, mod, ...(special.length ? { special } : {}), ...(note ? { note } : {}) };
+  };
   const prepared = Object.entries(actor.skills ?? {}).filter(([k, st]) => own.has(k) || st?.lore === true);
   const skills = prepared.length
-    ? prepared.map(([k, st]) => ({ label: st.label ?? k, mod: steady(st, st.mod) }))
-    : [...own].map(k => ({ label: k, mod: s.skills?.[k]?.base ?? 0 }));
+    ? prepared.map(([k, st]) => skillOf(k, st.label ?? k, steady(st, st.mod), st))
+    : [...own].map(k => skillOf(k, k, s.skills?.[k]?.base ?? 0));
   const langs = (s.details?.languages?.value ?? []).map(l => loc(CONFIG.PF2E.languages?.[l]) || l);
   if (s.details?.languages?.details) langs.push(plain(s.details.languages.details));
   /* enriched first: PF2e's notes carry links (@UUID[...]) that read as raw text otherwise (seen live 0.1.0) */
@@ -204,12 +267,15 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
     about,
     ac: steady(actor.armorClass, s.attributes?.ac?.value), hp: s.attributes?.hp?.max, hpDetails: s.attributes?.hp?.details ?? "", hardness: s.attributes?.hardness?.value ?? 0,
     saves: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, actor.saves?.[k] ? steady(actor.saves[k], actor.saves[k].mod) : null]).filter(([, v]) => v != null)),
+    acNote: besides(source.attributes?.ac?.details ?? s.attributes?.ac?.details),
+    saveNotes: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, besides((source.saves?.[k] ?? s.saves?.[k])?.saveDetail)]).filter(([, v]) => v)),
     allSaves: s.attributes?.allSaves?.value ?? "",
     weaknesses: (attrs.weaknesses ?? []).map(w => ({ type: w.type, value: w.value, label: w.label ?? `${w.type} ${w.value}`, typeLabel: w.typeLabel ?? w.type, invertible: w.type in resT })),
     resistances: (attrs.resistances ?? []).map(r => ({ type: r.type, value: r.value, label: r.label ?? `${r.type} ${r.value}`, typeLabel: r.typeLabel ?? r.type, invertible: r.type in weakT })),
     immunities: (attrs.immunities ?? []).map(i => ({ type: i.type, label: i.label ?? i.type, typeLabel: i.typeLabel ?? i.type, invertible: i.type in weakT })),
     abilities, reactions, attacks, spells,
     perception: per ? steady(per, per.mod) : s.perception?.mod ?? null, senses, speeds: speedsOf(actor, steady),
+    speedNote: besides(source.attributes?.speed?.details ?? s.attributes?.speed?.details),
     skills, languages: langs,
     lore: String(lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean),
   };
