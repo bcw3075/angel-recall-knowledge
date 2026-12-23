@@ -32,6 +32,7 @@ const CSS = `
 .${ID}-card .rk-sec summary { cursor: var(--cursor-pointer); }
 .${ID}-card .rk-hidden, .${ID}-card .rk-hidden > summary { color: var(--color-text-subtle); }
 .${ID}-card .rk-line.rk-known::before, .${ID}-card details.rk-known > summary::before { content: "\\2713  "; color: var(--color-level-success-border); font-weight: bold; }
+.${ID}-card .rk-eye { margin-inline-start: 0.25rem; color: var(--color-form-hint); }
 .${ID}-card .rk-desc { margin: 0.25rem 0 0.25rem 1rem; color: var(--color-text-secondary); cursor: auto; user-select: text; }
 .${ID}-card .rk-desc p { margin: 0 0 0.25rem; }
 .${ID}-card .rk-wrong { color: var(--color-text-subtle); }

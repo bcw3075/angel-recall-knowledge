@@ -18,7 +18,8 @@ export const uuids = new Map();   /* what fromUuidSync answers */
 globalThis.fromUuidSync = (uuid) => uuids.get(uuid) ?? null;
 globalThis.fromUuid = async (uuid) => uuids.get(uuid) ?? null;
 
-let settings = { "angel-recall-knowledge.cards": {}, "angel-recall-knowledge.takeOver": true };
+let settings = { "angel-recall-knowledge.cards": {}, "angel-recall-knowledge.takeOver": true, "angel-recall-knowledge.fights": true };
+export const setSetting = (k, v) => { settings[k] = v; };
 export const resetSettings = (cards = {}) => { settings["angel-recall-knowledge.cards"] = cards; };
 export const written = [];
 export const sent = [];
@@ -43,7 +44,8 @@ globalThis.foundry = {
   utils: { escapeHTML, deepClone: v => structuredClone(v), randomID: () => Math.random().toString(36).slice(2, 12) },
   applications: { api: { ApplicationV2: class { render() {} close() {} }, DialogV2: { confirm: async () => true, wait: async () => "declined" } }, ux: { TextEditor: { implementation: { enrichHTML: async h => h } } } },
 };
-globalThis.Hooks = { on() {}, once() {} };
+export const hooks = {};   /* every handler of each hook of the module's own files */
+globalThis.Hooks = { on(n, f) { (hooks[n] ??= []).push(f); }, once() {} };
 globalThis.CONFIG = { PF2E: { conditionTypes: { frightened: "x", "off-guard": "x" }, weaknessTypes: { fire: "Fire", cold: "Cold" }, resistanceTypes: { fire: "Fire", cold: "Cold" }, attackEffects: { grab: "PF2E.Grab" }, creatureTraits: {}, actorSizes: {}, languages: {} } };
 globalThis.ChatMessage = { implementation: { create: async () => ({}) }, getSpeaker: () => ({}), getWhisperRecipients: () => [] };
 globalThis.ui = { notifications: { info() {}, warn() {}, error() {} } };

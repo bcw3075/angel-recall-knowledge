@@ -1,7 +1,8 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey, loreName } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords, settleFightLies } from "./rules.mjs";
+import { clearSight } from "./sight.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 
@@ -313,7 +314,7 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
     else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; }
     /* a creature the party already knows well: every section at once */
     else if (op === "showAll") { for (const k of SECTION_KEYS) { card.known[k] = "all"; if (card.lies?.[k]) card.lies[k].wrong = true; } card.identified = true; }
-    else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; delete card.lies?.[sec]; /* a lie there, believed or struck through, would still show (0.2.2) */ if (sec === "identity") card.identified = false; }
+    else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; delete card.lies?.[sec]; /* a lie there, believed or struck through, would still show (0.2.2) */ clearSight(card, sec); if (sec === "identity") card.identified = false; }
     else if (op === "setLore") setLoreText(card, lore);
     else if (["unlock", "endRest", "resetTries", "clearLie", "show", "hide"].includes(op)) { /* nothing to change (already so): still a fine answer */ }
     if (facts) {
@@ -321,6 +322,34 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
       if (op === "show" || op === "showAll") settleLies(card, game.time.worldTime, sections);
       recordSeen(card, sections, headOf(facts));
     }
+    return { ok: true };
+  });
+}
+
+/* What a fight has just shown of a creature (0.4.0, watch.mjs), on the active GM's page: `learn(card, sections)` changes the card and answers
+ * whether it did, and `hit` says what a blow proves about lies. The same card a try would use, made if there is none; the creature isn't named
+ * by it. Nothing learned: nothing is written. */
+export async function learnInFight({ actor, img, learn, hit = null }) {
+  if (!isActiveGM()) return;
+  /* most cards teach nothing new: tried on a copy first, so they neither write nor count as the card's first use */
+  let now = cardOf(kindOf(actor, true));
+  const facts = await readFacts(actor, { lore: now?.lore ?? "", enrich: false }), trial = foundry.utils.deepClone(now ?? newCard({}));
+  if (!learn(trial, buildSections(facts)) && !settleFightLies(trial, hit)) return;
+  await settleKind(actor);
+  const kind = kindOf(actor, true);
+  now = cardOf(kind);
+  const pick = now ? await prefer(now, actor) : { take: true };
+  const kept = pick.take ? facts : await readFacts(pick.old, { lore: now?.lore ?? "", enrich: false });
+  await mutate(async all => {
+    const card = all[kind] ?? { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) };
+    const lore = String(card.lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean);   /* it may have changed while the creature was read */
+    const sections = buildSections({ ...facts, lore });
+    const learned = learn(card, sections);
+    if (learned) settleLies(card, game.time.worldTime, sections);
+    const caught = settleFightLies(card, hit);
+    if (!learned && !caught) return { write: false };
+    recordSeen(card, kept === facts ? sections : buildSections({ ...kept, lore }), headOf(kept));
+    all[kind] = card;
     return { ok: true };
   });
 }

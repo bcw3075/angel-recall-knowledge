@@ -27,6 +27,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+import { lineKnown, knowLine, seenBits, lieNumber, liedNumbers, cluesDeny } from "./sight.mjs";
 import { SECTION_KEYS, sign, savesText, attackText, acText, speedText, skillsText, textKey } from "./sections.mjs";
 
 /* rk-11, rk-13: a "short rest" is 10 minutes of world time (PF2e has no short rest). */
@@ -57,21 +58,22 @@ export function likelihood(mod, dc, trained) {
 
 export const dcFor = (base, step) => base + STEPS[Math.min(step, STEPS.length - 1)][1];
 
-/* The card's data version: 2 since 0.2.0 (`total`, `seen` and `head`; see migrateCards). */
-export const CARD_VERSION = 2;
+/* The card's data version: 2 since 0.2.0 (`total`, `seen` and `head`), 3 since 0.4.0 (`sight` and `clues`, sight.mjs); see migrateCards. */
+export const CARD_VERSION = 3;
 
 export function newCard({ name, img, ref }) {
-  return { v: CARD_VERSION, name: name ?? "", img: img ?? "", ref: ref ?? "", identified: false, known: {}, lies: {}, chars: {}, lore: "", total: {}, seen: {}, head: "" };
+  return { v: CARD_VERSION, name: name ?? "", img: img ?? "", ref: ref ?? "", identified: false, known: {}, lies: {}, chars: {}, lore: "", total: {}, seen: {}, head: "", sight: {}, clues: {} };
 }
 
 /* Old cards keep working: run once on the active GM's page at `ready`. Returns true when anything changed.
  * v1 to v2: the new fields start empty (filled the next time the card's creature is read) and the fields
- * nothing read are dropped (a lie's `at` and `wrongAt`, a character's `critAt`). */
+ * nothing read are dropped (a lie's `at` and `wrongAt`, a character's `critAt`).
+ * v2 to v3: nothing has been seen in a fight yet. */
 export function migrateCards(all) {
   let changed = false;
   for (const c of Object.values(all ?? {})) {
     if (!c || typeof c !== "object" || (c.v ?? 1) >= CARD_VERSION) continue;
-    c.total ??= {}; c.seen ??= {}; c.head ??= "";
+    c.total ??= {}; c.seen ??= {}; c.head ??= ""; c.sight ??= {}; c.clues ??= {};
     for (const l of Object.values(c.lies ?? {})) { delete l.at; delete l.wrongAt; }
     for (const ch of Object.values(c.chars ?? {})) delete ch.critAt;
     c.v = CARD_VERSION; changed = true;
@@ -89,16 +91,10 @@ export function charState(card, key, now) {
   return { resting: restLeft > 0, restLeft, crit: !!c.crit, step, exhausted: step >= STEPS.length };
 }
 
-export const lineKnown = (card, sec, id) => card.known?.[sec] === "all" || (Array.isArray(card.known?.[sec]) && card.known[sec].includes(id));
+export { lineKnown };
 export const sectionAll = (card, sec) => card.known?.[sec] === "all";
 export const activeLie = (card, sec) => (card.lies?.[sec] && !card.lies[sec].wrong ? card.lies[sec] : null);
 
-function knowLine(card, sec, id) {
-  if (card.known[sec] === "all") return;
-  const a = Array.isArray(card.known[sec]) ? card.known[sec] : [];
-  if (!a.includes(id)) a.push(id);
-  card.known[sec] = a;
-}
 
 /* The best-known line of another section still hidden (skips sections holding a lie: a true line next
  * to a lie could give the lie away or contradict it). */
@@ -123,11 +119,20 @@ export function sectionView(card, section) {
     return { state: "all", lines: section.lines, wrong: lie?.wrong ? pastLines(card, key) : null };
   }
   const lie = card.lies?.[key];
-  if (lie && !lie.wrong) return { state: "all", lines: null, lieLines: lie.lines, wrong: lie.past?.length ? lie.past : null };
+  if (lie && !lie.wrong) return { state: "all", lines: null, lieLines: lie.lines, wrong: lie.past?.length ? lie.past : null, ...since(card, section, lie) };
   const lines = section.lines.filter(l => lineKnown(card, key, l.id));
   /* every line learned one at a time (critical successes' extra lines) reads as known */
-  const state = lines.length && lines.length === section.lines.length ? "all" : lines.length ? "partial" : "hidden";
-  return { state, lines, wrong: lie?.wrong ? pastLines(card, key) : null };
+  const all = lines.length && lines.length === section.lines.length, bits = all ? [] : seenBits(card, key);
+  const state = all ? "all" : lines.length || bits.length ? "partial" : "hidden";
+  return { state, lines, bits, wrong: lie?.wrong ? pastLines(card, key) : null };
+}
+/* What a fight has shown since a lie was told, beside the lie (0.4.0): whole lines it left out, and spells seen cast. An attack or a number
+ * the lie words itself isn't said twice; the fight strikes the lie through when it rules it out. */
+function since(card, section, lie) {
+  const said = new Set(lie.lines.map(l => l.id).filter(Boolean));
+  const more = section.lines.filter(l => lineKnown(card, section.key, l.id) && !said.has(l.id));
+  const bits = section.key === "spells" ? seenBits(card, section.key) : [];
+  return { more, bits };
 }
 
 /* The one answer to "does the party know this section?", the same as the player's card shows it:
@@ -139,7 +144,7 @@ export function partyState(card, key, lineCount = null, lines = null) {
   const a = Array.isArray(card.known?.[key]) ? card.known[key] : [];
   /* a line learned on its own that the creature no longer has doesn't count: the player's card doesn't show it (0.2.2) */
   const has = lines ? lines.filter(l => a.includes(l.id)).length : a.length && card.seen?.[key] ? card.seen[key].length : a.length;
-  if (!has) return "hidden";
+  if (!has) return seenBits(card, key).length ? "partial" : "hidden";   /* seen in a fight, in part (0.4.0) */
   return lineCount != null && has >= lineCount ? "all" : "partial";
 }
 
@@ -240,12 +245,20 @@ export function lieLines(card, section, facts, rng = Math.random) {
         const saves = { ...(d.saves ?? {}) };
         const order = ["fortitude", "reflex", "will"].filter(s => saves[s] != null).sort((a, b) => saves[a] - saves[b]);
         if (order.length >= 2) { const lo = order[0], hi = order[order.length - 1]; [saves[lo], saves[hi]] = [saves[hi], saves[lo]]; }
-        fake.push({ text: [acText(Number(d.ac) + (Number(d.ac) > 5 + n ? -3 - n : 3 + n)), savesText(saves), d.allSaves].filter(Boolean).join("; ") });
+        /* never a number the party's own clues rule out (0.4.0) */
+        const num = (k, want, truth) => lieNumber(want, truth, card.clues?.[k], before.map(b => liedNumbers(b.text)[k]));
+        for (const s of Object.keys(saves)) saves[s] = num(s, Number(saves[s]), Number(d.saves[s]));
+        const ac = num("ac", Number(d.ac) + (Number(d.ac) > 5 + n ? -3 - n : 3 + n), Number(d.ac));
+        /* the clues have pinned everything: the true line, as they know it */
+        if (ac === Number(d.ac) && Object.keys(saves).every(s => saves[s] === Number(d.saves[s]))) fake.push({ id: l.id });
+        else fake.push({ text: [acText(ac), savesText(saves), d.allSaves].filter(Boolean).join("; ") });
       } else if (key === "defences" && l.id === "hp") {
         const low = Math.round(Number(d.hp) * 0.7) - n;
-        fake.push({ text: `HP ${low < 1 || low === Number(d.hp) ? Number(d.hp) + 4 + n : low}${d.hardness ? `; Hardness ${d.hardness}` : ""}` });
+        const hp = lieNumber(low < 1 || low === Number(d.hp) ? Number(d.hp) + 4 + n : low, Number(d.hp), card.clues?.hp, before.map(b => liedNumbers(b.text).hp));
+        fake.push(hp === Number(d.hp) ? { id: l.id } : { text: `HP ${hp}${d.hardness ? `; Hardness ${d.hardness}` : ""}` });
       } else if (key === "attacks") {
-        fake.push({ text: attackText({ ...d, bonus: Number(d.bonus) - 2 - n, damage: (d.damage ?? []).map(p => ({ ...p, type: SWAP[p.type] ?? p.type })) }) });
+        const struck = (card.sight?.parts?.attacks?.[l.id]?.types ?? []).map(p => p.type);   /* they have been hit by it: those types stay true (0.4.0) */
+        fake.push({ text: attackText({ ...d, bonus: Number(d.bonus) - 2 - n, damage: (d.damage ?? []).map(p => (struck.includes(p.type) ? p : { ...p, type: SWAP[p.type] ?? p.type })) }) });
       } else if (key === "senses" && l.id === "perception") {
         fake.push({ text: `Perception ${sign(Number(d.perception) - 3 - n)}` });
       } else if (key === "senses" && l.id === "speed") {
@@ -270,7 +283,7 @@ export function lieLines(card, section, facts, rng = Math.random) {
     }
   }
   /* never a line already struck through as wrong */
-  return [...known, ...fake.filter(f => !before.some(l => l.text === f.text))];
+  return [...known, ...fake.filter(f => f.id || !before.some(l => l.text === f.text))];
 }
 
 /* The GM changed the card's Lore text: what the party knows of it stays with the lines it learned (0.2.2). A line added to Lore the party
@@ -326,6 +339,17 @@ export function settleLies(c, now, sections) {
     if (lie && lie.lines.some(l => l.type && told(l.type))) { lie.wrong = true; out.push(k); }
   }
   return out;
+}
+
+/* A lie the fight itself disproves (F-8, 0.4.0): damage of a made-up weakness's or resistance's own type landed and PF2e applied no such
+ * thing (`hit`, from sight.mjs's dealtTypes), or the clues rule out a number of a defences lie. Nothing else in a fight catches a lie.
+ * Changes `c` in place; true when one was crossed out. */
+export function settleFightLies(c, hit = null) {
+  const wrong = [];
+  for (const [k, on] of [["weaknesses", hit?.weak], ["resistances", hit?.resist]]) if (on && activeLie(c, k)?.lines.some(l => l.text && l.type && hit.types.has(l.type))) wrong.push(k);
+  if (activeLie(c, "defences")?.lines.some(l => l.text && cluesDeny(c.clues, l.text))) wrong.push("defences");
+  for (const k of wrong) c.lies[k].wrong = true;
+  return wrong.length > 0;
 }
 
 /* Apply one finished try. Returns the new card (a copy) and what happened.

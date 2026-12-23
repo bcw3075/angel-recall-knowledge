@@ -1,0 +1,224 @@
+/* Learning from fights, the pure part: what a public chat card teaches the shared card. No Foundry globals,
+ * so the unit tests run it in plain Node; watch.mjs reads the cards and calls it.
+ * On a card: `sight.lines` ({ section: [line ids] }: whole lines learned by sight, also in `known`),
+ * `sight.parts` ({ attacks: { [line id]: { name, ranged, types } }, spells: { [line id]: { spells } } }: lines
+ * only partly seen) and `clues` ({ ac, fortitude, reflex, will, hp: [{ k, lo, hi }] }: the numbers as ranges). */
+import { sign, textKey } from "./sections.mjs";
+
+/* ---- what the party knows of a line ---- */
+export const lineKnown = (card, sec, id) => card.known?.[sec] === "all" || (Array.isArray(card.known?.[sec]) && card.known[sec].includes(id));
+export function knowLine(card, sec, id) {
+  card.known ??= {};
+  if (card.known[sec] === "all") return;
+  const a = Array.isArray(card.known[sec]) ? card.known[sec] : [];
+  if (!a.includes(id)) a.push(id);
+  card.known[sec] = a;
+}
+
+/* ---- which cards teach (F-1: only what the table saw) ---- */
+const PRIVATE = ["gm", "blind", "self", "gmroll", "blindroll", "selfroll"];
+export const isPublic = ({ whisper = [], blind = false, mode = null } = {}) => !whisper.length && !blind && !PRIVATE.includes(mode);
+export function mayTeach({ on, message, type, inFight, hidden, offCards, perceived = true }) {
+  return !!on && isPublic(message) && type === "npc" && !!inFight && !hidden && !offCards && perceived !== false;
+}
+
+/* ---- numbers as clues (F-4 to F-7) ---- */
+export const SAVES = ["fortitude", "reflex", "will"];
+/* which number a check's DC slug is about ("armor", "ac", "reflex", "reflex-dc"), else null */
+export function dcKey(slug) {
+  const s = String(slug ?? "").replace(/-dc$/, "");
+  return s === "ac" || s === "armor" ? "ac" : SAVES.includes(s) ? s : null;
+}
+/* A check against the creature's DC. `plain` is its steady number (AC, or a save's bonus): the bound moves by
+ * the margin, so off-guard, cover or a raised shield never give a wrong number; a natural 20 or 1 moves the
+ * degree, never the margin. */
+export function checkBound({ key, total, dc, plain }) {
+  if (![total, dc, plain].every(Number.isFinite)) return null;
+  const base = key === "ac" ? 0 : 10;                 /* a save DC is 10 plus the bonus */
+  const eq = total - (dc - (plain + base)) - base;
+  return total >= dc ? { lo: null, hi: eq } : { lo: eq + 1, hi: null };
+}
+/* The creature's own save: the table sees the total, so its bonus is 1 to 20 less. `own`: the modifiers that make
+ * up its plain bonus; every other one at work in the roll is taken off. Null unless that lands exactly on it. */
+export function saveBound({ total, nat, mods, own, plain }) {
+  if (![total, nat, plain].every(Number.isFinite)) return null;
+  const left = [...(own ?? [])];
+  let extra = 0;
+  for (const m of mods ?? []) {
+    if (m.enabled === false || m.ignored || m.excluded) continue;
+    const i = left.findIndex(o => o.slug === m.slug && Number(o.modifier) === Number(m.modifier));
+    if (i >= 0) left.splice(i, 1); else extra += Number(m.modifier) || 0;
+  }
+  const eq = total - extra;
+  return eq - nat === plain ? { lo: eq - 20, hi: eq - 1 } : null;
+}
+export const fits = (b, n) => (b.lo == null || n >= b.lo) && (b.hi == null || n <= b.hi);
+/* Bounds only ever narrow. Bounds that cross mean something was misread: that variant's clue goes. */
+export function narrow(list, k, { lo = null, hi = null }) {
+  const out = (list ?? []).map(v => ({ ...v })), old = out.find(v => v.k === k), v = old ?? { k, lo: null, hi: null };
+  const was = JSON.stringify(v);
+  if (!old) out.push(v);
+  if (lo != null) v.lo = v.lo == null ? lo : Math.max(v.lo, lo);
+  if (hi != null) v.hi = v.hi == null ? hi : Math.min(v.hi, hi);
+  if (v.lo != null && v.hi != null && v.lo > v.hi) return { list: out.filter(x => x !== v), crossed: true, changed: !!old };
+  return { list: out, crossed: false, changed: JSON.stringify(v) !== was };
+}
+/* Put one bound on the card; `truth` is the creature's plain number: it keys the variant (F-7), and a bound that
+ * leaves it out is thrown away (never used to tidy a range). True when the card changed. */
+export function addClue(card, key, truth, bound, warn = () => {}) {
+  if (!bound || !Number.isFinite(truth) || card.known?.defences === "all" || lineKnown(card, "defences", key === "hp" ? "hp" : "ac")) return false;
+  if (!fits(bound, truth)) { warn(`a ${key} clue didn't fit the creature and was left out`); return false; }
+  const r = narrow(card.clues?.[key], textKey(`${key}:${truth}`), bound);
+  if (r.crossed) warn(`the ${key} clues crossed and were dropped`);
+  if (r.changed) (card.clues ??= {})[key] = r.list;
+  return r.changed;
+}
+const NAME = { ac: "AC", fortitude: "Fort", reflex: "Ref", will: "Will", hp: "HP" };
+/* "AC 16 to 18", "AC 17", "Will +4 or more", "HP more than 23", "AC 17, or 19 to 21 (they differ)" */
+export function clueWords(key, list) {
+  const n = x => (SAVES.includes(key) ? sign(x) : String(x));
+  const at = v => v.lo ?? v.hi;
+  const said = [...(list ?? [])].filter(v => at(v) != null).sort((a, b) => at(a) - at(b)).map(v =>
+    v.lo === v.hi ? n(v.lo) : v.hi == null ? (key === "hp" ? `more than ${v.lo - 1}` : `${n(v.lo)} or more`) : v.lo == null ? `${n(v.hi)} or less` : `${n(v.lo)} to ${n(v.hi)}`);
+  const words = [...new Set(said)];
+  return words.length ? `${NAME[key]} ${words.join(", or ")}${words.length > 1 ? " (they differ)" : ""}` : "";
+}
+
+/* ---- hit points (F-6) ---- */
+/* One damage card for one token. `rec`: { dealt, last, clean } so far in this fight (null: not hurt yet); `before`
+ * and `after` its HP around the blow, `amount` the damage the card stated (NaN: couldn't be read), `truth` its
+ * plain maximum. A token is clean while the damage the table saw is exactly what it has lost from full: healing,
+ * temporary HP or an HP change by any other path makes it unclean for good. */
+export function hpStep(rec, { before, after, temp = false, amount, healing = false, truth }) {
+  if (rec && !rec.clean) return { rec, bound: null };
+  const was = rec ?? { dealt: 0, last: 0, clean: true };
+  if (healing || amount === 0) return { rec: rec && healing ? { ...rec, clean: false } : rec ?? null, bound: null };
+  const foul = { rec: { ...was, clean: false }, bound: null };
+  if (temp || ![before, after, amount, truth].every(Number.isFinite) || amount < 0 || before !== truth - was.dealt) return foul;
+  const dealt = was.dealt + amount;
+  if (after > 0 ? truth - after !== dealt : dealt < truth) return foul;
+  /* once down it is done: whatever stands up again isn't at full HP */
+  return { rec: { dealt, last: amount, clean: after > 0 }, bound: after > 0 ? { lo: dealt + 1, hi: null } : { lo: was.dealt + 1, hi: dealt } };
+}
+
+/* ---- PF2e's damage-taken card ---- */
+const unescape = s => s.replace(/&quot;|&#0*34;|&#x0*22;/gi, '"').replace(/&#0*39;|&#x0*27;|&apos;/gi, "'").replace(/&#x0*3d;|&#0*61;/gi, "=").replace(/&#x0*60;|&#0*96;/gi, "`").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+/* the weaknesses, resistances and immunities PF2e applied; [] when there are none or they can't be read */
+export function parseApplications(content) {
+  const m = /\sdata-applications=(?:"([^"]*)"|'([^']*)')/.exec(String(content ?? ""));
+  if (!m) return [];
+  try { const a = JSON.parse(unescape(m[1] ?? m[2])); return Array.isArray(a) ? a.filter(x => x && typeof x === "object") : []; } catch { return []; }
+}
+/* the numbers in the card's own sentence ("takes 7 damage"), the creature's name left out */
+export function statedNumbers(content) {
+  const t = String(content ?? ""), i = t.indexOf("statements");
+  if (i < 0) return [];
+  const said = t.slice(t.indexOf(">", i) + 1).split(/<span[^>]*\biwr\b|<button|<section/)[0].replace(/<span[^>]*\btarget-name\b[^>]*>[^<]*<\/span>/g, " ").replace(/<[^>]*>/g, " ");
+  return (said.match(/\d+/g) ?? []).map(Number);
+}
+const LISTS = { weakness: "weaknesses", resistance: "resistances", immunity: "immunities" };
+/* Which of the creature's own entries an application names (F-3). PF2e writes a label: the one with exceptions and
+ * no value (`applicationLabel`), only the type (`typeLabel`), or an immunity's whole `label` (iwr.ts). Two that
+ * read the same: nothing is learned. */
+export function iwrMatch(app, attrs) {
+  const key = LISTS[app?.category];
+  if (!key || app.ignored || !Number(app.adjustment)) return null;
+  for (const p of ["applicationLabel", "typeLabel", "label"]) {
+    const hit = (attrs?.[key] ?? []).filter(x => x[p] === app.type);
+    if (hit.length) return hit.length === 1 ? { key, entry: hit[0] } : null;
+  }
+  return null;
+}
+/* that entry's line on the card: { sec, id }, or null (one an effect lent it isn't on the card) */
+export function iwrLine(sections, { key, entry }) {
+  const sec = key === "weaknesses" ? "weaknesses" : "resistances", prefix = { weaknesses: "w-", resistances: "r-", immunities: "i-" }[key];
+  let lines = (sections.find(s => s.key === sec)?.lines ?? []).filter(l => l.id.startsWith(prefix) && l.data?.type === entry.type);
+  if (lines.length > 1) lines = lines.filter(l => l.data.label === entry.label);
+  return lines.length === 1 ? { sec, id: lines[0].id } : null;
+}
+
+const WIDE = { physical: ["slashing", "piercing", "bludgeoning"], energy: ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"] };
+/* What a hit proves about types (F-8): the damage types that surely landed, and whether a weakness (`weak`) or a
+ * resistance (`resist`) to them would surely have shown. Null when anything is unsure: the roll doesn't add up to
+ * what the card stated, or an immunity was in it. `sure`: types known without the roll (persistent damage). */
+export function dealtTypes({ amount, applications = [], instances = [], total = null, bypass = false, sure = [] }) {
+  if (!(amount > 0) || applications.some(a => a.category === "immunity" || a.category === "unaffected")) return null;
+  const types = new Set(sure);
+  if (!types.size) {
+    const adj = applications.reduce((s, a) => s + (Number(a.adjustment) || 0), 0);
+    const by = [1, 2, 0.5].find(m => Number.isFinite(total) && Math.floor(total * m) + adj === amount);
+    if (!by) return null;
+    for (const i of instances) if (!i.persistent && i.total * by >= 1) types.add(i.type);
+  }
+  for (const [w, list] of Object.entries(WIDE)) if (list.some(x => types.has(x))) types.add(w);
+  if (types.size) types.add("all-damage");
+  return { types, weak: !applications.some(a => a.category === "weakness"), resist: !bypass && !applications.some(a => a.category === "resistance") };
+}
+
+/* ---- what it used (F-2) ---- */
+/* the attack's own damage types among those rolled, in the stat block's order; what was rolled when none is its own (versatile) */
+export function typesSeen(own, rolled) {
+  const same = (a, b) => a.type === b.type && (a.category ?? "") === (b.category ?? "");
+  const mine = (own ?? []).filter(p => (rolled ?? []).some(r => same(p, r)));
+  return (mine.length ? mine : rolled ?? []).map(p => ({ type: p.type, ...(p.category ? { category: p.category } : {}) })).filter((p, i, a) => a.findIndex(x => same(x, p)) === i);
+}
+const typeWords = types => (types ?? []).map(p => [p.category, p.type].filter(Boolean).join(" ")).join(" plus ");
+export const partText = (sec, p) => (sec === "spells" ? `Cast ${p.spells.join(", ")}` : `${p.ranged ? "Ranged" : "Melee"} ${p.name}${p.types?.length ? `, ${typeWords(p.types)}` : ""}`);
+
+export function seeAttack(card, id, { name, ranged }, types = []) {
+  if (lineKnown(card, "attacks", id)) return false;
+  const all = ((card.sight ??= {}).parts ??= {}).attacks ??= {}, was = JSON.stringify(all[id]);
+  all[id] = { name, ranged: !!ranged, types: typesSeen(null, [...(all[id]?.types ?? []), ...types]) };
+  return JSON.stringify(all[id]) !== was;
+}
+export function seeSpell(card, id, name) {
+  if (!name || lineKnown(card, "spells", id)) return false;
+  const p = (((card.sight ??= {}).parts ??= {}).spells ??= {})[id] ??= { spells: [] };
+  if (p.spells.includes(name)) return false;
+  p.spells.push(name);
+  return true;
+}
+/* a whole line learned by sight: known like a critical success's extra line, and marked */
+export function seeLine(card, sec, id) {
+  if (lineKnown(card, sec, id)) return false;
+  knowLine(card, sec, id);
+  const a = ((card.sight ??= {}).lines ??= {})[sec] ??= [];
+  if (!a.includes(id)) a.push(id);
+  return true;
+}
+
+/* ---- on the card ---- */
+export const bySight = (card, sec, id) => card.known?.[sec] !== "all" && !!card.sight?.lines?.[sec]?.includes(id) && lineKnown(card, sec, id);
+/* a section's partly seen lines and clues, in words, that no known line already says: [{ id, text }] */
+export function seenBits(card, sec) {
+  if (card.known?.[sec] === "all") return [];
+  if (sec === "defences") {
+    const c = card.clues ?? {}, w = k => clueWords(k, c[k]);
+    return [["ac", "ac", w("ac")], ["ac", "saves", SAVES.map(w).filter(Boolean).join("; ")], ["hp", "hp", w("hp")]]
+      .filter(([line, , text]) => text && !lineKnown(card, sec, line)).map(([, id, text]) => ({ id: `clue-${id}`, text }));
+  }
+  return Object.entries(card.sight?.parts?.[sec] ?? {}).filter(([id]) => !lineKnown(card, sec, id)).map(([id, p]) => ({ id: `seen-${id}`, text: partText(sec, p) }));
+}
+/* Hide: what was seen of a section goes too */
+export function clearSight(card, sec) {
+  delete card.sight?.lines?.[sec]; delete card.sight?.parts?.[sec];
+  if (sec === "defences") card.clues = {};
+}
+
+/* ---- lies and clues ---- */
+/* the numbers a made-up defences line gives, read from its own words */
+export function liedNumbers(text) {
+  const out = {};
+  for (const [k, w] of Object.entries(NAME)) { const m = new RegExp(`(?:^|[;,]\\s*)${w} ([+-]?\\d+)`).exec(String(text ?? "")); if (m) out[k] = Number(m[1]); }
+  return out;
+}
+/* A lie's number that doesn't contradict a clue the party has: `want`, else the nearest false one the clues allow,
+ * else the truth (they have pinned it). `avoid`: numbers already struck through. */
+export function lieNumber(want, truth, list, avoid = []) {
+  if (!list?.length || want === truth) return want;
+  const ok = n => n !== truth && !avoid.includes(n) && list.some(v => fits(v, n));
+  for (let d = 0; d <= Math.abs(want - truth) + 40; d++) for (const n of [want + d, want - d]) if (ok(n)) return n;
+  return truth;
+}
+/* the clues rule out a number a line of text gives (only where one variant is known) */
+export const cluesDeny = (clues, text) => Object.entries(liedNumbers(text)).some(([k, n]) => clues?.[k]?.length === 1 && !fits(clues[k][0], n));

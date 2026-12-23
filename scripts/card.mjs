@@ -5,6 +5,7 @@ import { ID, esc, safeKey, loreName } from "./ids.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 import { buildSections, SECTIONS, SECTION_KEYS, sectionName, sectionHint } from "./sections.mjs";
 import { newCard, charState, sectionView, partyState, seenSections, lostLines, activeLie, lineKnown, likelihood, dcFor, stepWord, REST_SECONDS } from "./rules.mjs";
+import { bySight, seenBits } from "./sight.mjs";
 import { refreshList } from "./list.mjs";
 import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
@@ -16,6 +17,7 @@ const LIKE = {
   uncertain: { like: "Uncertain", tip: "Can succeed, but more likely not." },
   unfamiliar: { like: "Unfamiliar", tip: "Untrained, or not likely to succeed." },
 };
+const EYE = `<i class="fa-solid fa-eye rk-eye" role="img" aria-label="Seen in a fight" data-tooltip="Seen in a fight"></i>`;
 const apps = new Map();   /* kind -> open window */
 let toolsOpen = false;    /* the GM tools stay as the GM left them, from one card to the next */
 
@@ -123,7 +125,7 @@ async function gmRequest(data) {
   }
 }
 
-class CardApp extends foundry.applications.api.ApplicationV2 {
+export class CardApp extends foundry.applications.api.ApplicationV2 {
   constructor({ kind, actor, token }) {
     super({ id: `${ID}-card-${kind}`, position: openingPlace("card", { left: mapLeft(), top: 48, width: 560, height: 640 }) });
     this.kind = kind; this.actor = actor; this.token = token;
@@ -200,9 +202,11 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       + `<div class="rk-card">${this.gmView ? this.gmToolsHTML(card) : ""}${this.sections.map(s => (this.gmView ? this.gmSection(card, s) : this.playerSection(card, s))).join("")}</div>`;
   }
 
-  lineHTML(l, cls = "") {
-    if (l.html) return `<details class="${cls}" data-line="${esc(l.id)}"><summary>${esc(l.text)}</summary><div class="rk-desc">${l.html}</div></details>`;
-    return `<div class="rk-line ${cls}">${esc(l.text)}</div>`;
+  /* `seen`: learned by watching it fight (0.4.0) */
+  lineHTML(l, cls = "", seen = false) {
+    const eye = seen ? ` ${EYE}` : "";
+    if (l.html) return `<details class="${cls}" data-line="${esc(l.id)}"><summary>${esc(l.text)}${eye}</summary><div class="rk-desc">${l.html}</div></details>`;
+    return `<div class="rk-line ${cls}">${esc(l.text)}${eye}</div>`;
   }
 
   /* one section's frame: its name is the button that asks (RK-19: a section holds other controls, so it
@@ -227,17 +231,19 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
 
   playerSection(card, s) {
     const v = this.viewOf(card, s);
-    const status = v.state === "all" ? "Known" : v.state === "partial" ? "Partly known" : "Unknown";
+    const eyed = l => this.lineHTML(l, "", bySight(card, s.key, l.id)), bits = (v.bits ?? []).map(l => this.lineHTML(l, "", true)).join("");
+    /* what was only seen in a fight never reads as known */
+    const status = v.state === "all" ? "Known" : v.state !== "partial" ? "Unknown" : v.lines.some(l => !bySight(card, s.key, l.id)) ? "Partly known" : "Partly seen";
     const none = `<div class="rk-line">Nothing notable.</div>`;
     let body;
     if (v.lieLines) {
       const lines = v.lieLines.map(l => (l.id ? s.lines.find(x => x.id === l.id) : { text: l.text })).filter(Boolean);
-      body = lines.length ? lines.map(l => this.lineHTML(l)).join("") : none;
+      body = lines.map(l => this.lineHTML(l)).join("") + v.more.map(eyed).join("") + bits || none;
       if (v.wrong) body += this.wrongHTML(s, v.wrong);
     } else if (v.state === "all") {
-      body = (s.lines.length ? s.lines.map(l => this.lineHTML(l)).join("") : none) + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
+      body = (s.lines.length ? s.lines.map(eyed).join("") : none) + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
     } else {
-      body = v.lines.map(l => this.lineHTML(l)).join("") + `<div class="rk-smudge" aria-hidden="true"><i></i><i></i><i></i><i></i></div>` + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
+      body = v.lines.map(eyed).join("") + bits + `<div class="rk-smudge" aria-hidden="true"><i></i><i></i><i></i><i></i></div>` + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
     }
     return this.sectionShell(s, status, body);
   }
@@ -256,10 +262,13 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const lie = card.lies?.[s.key];
     const active = activeLie(card, s.key);
     const [status, icon] = active ? ["Party believes a lie", "fa-solid fa-triangle-exclamation"] : state === "all" ? ["Party knows", "fa-solid fa-check"] : state === "partial" ? ["Party knows part", "fa-solid fa-circle-half-stroke"] : ["Hidden from party", ""];
-    let body = s.key === "lore" && !s.lines.length ? "" : s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden")).join("") : `<div class="rk-line ${state === "all" && !active ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
+    let body = s.key === "lore" && !s.lines.length ? "" : s.lines.length ? s.lines.map(l => this.lineHTML(l, lineKnown(card, s.key, l.id) ? "rk-known" : "rk-hidden", bySight(card, s.key, l.id))).join("") : `<div class="rk-line ${state === "all" && !active ? "rk-known" : "rk-hidden"}">Nothing notable.</div>`;
     /* the sheet is gone: what the party hadn't learned isn't kept, which isn't "nothing" */
     const lost = this.asSeen && state !== "all" ? lostLines(card, s) : 0;
     if (lost) body = `${s.lines.length ? body : ""}<div class="rk-line rk-hidden">${lost === 1 ? "One line" : `${lost} lines`} the party hadn't learned went with the creature's sheet.</div>`;
+    /* what the party has only seen part of, under the true lines (0.4.0) */
+    const bits = seenBits(card, s.key);
+    if (bits.length) body += bits.map(b => this.lineHTML({ ...b, text: `The party saw: ${b.text}` }, "rk-known", true)).join("");
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
       body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party" : `A lie the party believes, from ${esc(lie.by)}'s critical failure`}: ${esc(lines.join(" / ") || "Nothing notable.")}${lie.past?.length ? ` (struck through before: ${esc(lie.past.map(l => l.text).join(" / "))})` : ""} `
@@ -272,7 +281,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     /* one press each, in fixed places: one that doesn't apply leaves its place empty */
     const tool = (on, op, eye, words) => (on ? `<button type="button" class="icon inline-control fa-solid ${eye}" data-gm="${op}" data-sec="${s.key}" data-tooltip="${words}" aria-label="${words}: ${esc(s.name)}"></button>` : `<span class="rk-gap"></span>`);
     const tools = tool(canShow, "show", "fa-eye", "Show to the party") + tool(canHide, "hide", "fa-eye-slash", "Hide from the party");
-    return this.sectionShell(s, status, body, { mark: icon ? `<i class="${icon}" inert></i> ` : "", tools, note: state === "partial" && !active ? "The party knows the ticked lines; the grey ones are still hidden." : "" });
+    return this.sectionShell(s, status, body, { mark: icon ? `<i class="${icon}" inert></i> ` : "", tools, note: state === "partial" && !active ? "The party knows the ticked lines; the grey ones are still hidden. An eye marks what they saw in a fight." : "" });
   }
 
   /* ---- the asking side ---- */
@@ -490,4 +499,4 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
 }
 
 /* the party has something in a section (known whole, lines one at a time, or a lie it believes) */
-const sectionAllOrSome = (card, key) => card.known?.[key] === "all" || (Array.isArray(card.known?.[key]) && card.known[key].length > 0) || !!card.lies?.[key];
+const sectionAllOrSome = (card, key) => card.known?.[key] === "all" || (Array.isArray(card.known?.[key]) && card.known[key].length > 0) || !!card.lies?.[key] || seenBits(card, key).length > 0;

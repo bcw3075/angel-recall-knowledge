@@ -9,6 +9,7 @@ import { controlHook, hudHook, wrapAction, openFromTargets } from "./entry.mjs";
 import { readFacts } from "./facts.mjs";
 import { buildSections } from "./sections.mjs";
 import { missingShapes } from "./shapes.mjs";
+import "./watch.mjs";   /* learning from fights: its own hooks (0.4.0) */
 
 let timeTimer = null;
 
@@ -17,6 +18,10 @@ Hooks.once("init", () => {
   game.settings.register(ID, "places", { scope: "client", config: false, type: Object, default: {} });   /* where this browser keeps the windows (place.mjs) */
   game.settings.register(ID, "takeOver", {
     name: "Open the card from PF2e's own Recall Knowledge", hint: "With one creature targeted, PF2e's Recall Knowledge action and PF2e HUD's Recall Knowledge button open this module's card instead of rolling on their own; with nothing targeted, PF2e HUD's button opens What we know. Hold Alt while clicking to roll the usual check instead.",
+    scope: "world", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(ID, "fights", {
+    name: "Learn from fights", hint: "In a fight, what a creature is seen to do and what its public rolls and damage show goes on its card, with an eye mark.",
     scope: "world", config: true, type: Boolean, default: true,
   });
 });

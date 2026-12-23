@@ -688,6 +688,196 @@ t("0.2.2: Hide takes a lie away with the section", async () => {
   assert.equal(NOW.partyState(cards()[KEY], "weaknesses"), "hidden"); assert.equal(cards()[KEY].lies.weaknesses, undefined);
 });
 
+/* ---- 0.4.0: learning from fights ---- */
+const SI = await import("../../scripts/sight.mjs"), WA = await import("../../scripts/watch.mjs"), STUB = await import("./stubs.mjs"), CARD = await import("../../scripts/card.mjs");
+t("fights: the gate teaches only what the table saw", () => {
+  const ok = { on: true, message: { whisper: [], blind: false, mode: "public" }, type: "npc", inFight: true, hidden: false, offCards: false, perceived: true };
+  assert.equal(SI.mayTeach(ok), true);
+  for (const no of [{ on: false }, { message: { whisper: ["gm1"] } }, { message: { blind: true } }, { message: { mode: "gm" } }, { message: { mode: "blindroll" } }, { message: { mode: "self" } }, { type: "character" }, { type: "hazard" }, { inFight: false }, { hidden: true }, { offCards: true }, { perceived: false }])
+    assert.equal(SI.mayTeach({ ...ok, ...no }), false, JSON.stringify(no));
+  assert.equal(SI.mayTeach({ ...ok, message: { mode: "ic" } }), true);
+});
+t("fights: a clue is about the plain number, by the margin", () => {
+  assert.deepEqual(["armor", "ac", "reflex-dc", "will", "perception", null].map(SI.dcKey), ["ac", "ac", "reflex", "will", null, null]);
+  const ac = (total, dc) => SI.checkBound({ key: "ac", total, dc, plain: 17 });
+  assert.deepEqual(ac(17, 17), { lo: null, hi: 17 }); assert.deepEqual(ac(16, 17), { lo: 17, hi: null });
+  /* off-guard: AC 15 now, a 15 hits by nothing: the plain AC is 17 or less; a raised shield: 19 now, 18 misses by 1 */
+  assert.deepEqual(ac(15, 15), { lo: null, hi: 17 }); assert.deepEqual(ac(18, 19), { lo: 17, hi: null });
+  /* a natural 20 that missed by the numbers (hits), a natural 1 that beat it (misses): only the margin counts */
+  assert.deepEqual(ac(12, 17), { lo: 13, hi: null }); assert.deepEqual(ac(21, 17), { lo: null, hi: 21 });
+  /* a save DC of 18 is a bonus of +8 */
+  const ref = (total, dc) => SI.checkBound({ key: "reflex", total, dc, plain: 8 });
+  assert.deepEqual(ref(18, 18), { lo: null, hi: 8 }); assert.deepEqual(ref(17, 18), { lo: 8, hi: null }); assert.deepEqual(ref(15, 16), { lo: 8, hi: null });
+  assert.equal(SI.checkBound({ key: "ac", total: undefined, dc: 17, plain: 17 }), null);
+  for (let total = 1; total < 40; total++) for (const dc of [13, 17, 21]) assert.ok(SI.fits(ac(total, dc), 17));
+});
+t("fights: its own save, temporary modifiers taken off, or nothing", () => {
+  const own = [{ slug: "base", modifier: 8 }, { slug: "elite", modifier: 2 }], base = [{ slug: "base", modifier: 8, enabled: true }, { slug: "elite", modifier: 2, enabled: true }];
+  assert.deepEqual(SI.saveBound({ total: 22, nat: 12, mods: base, own, plain: 10 }), { lo: 2, hi: 21 });
+  assert.deepEqual(SI.saveBound({ total: 20, nat: 12, mods: [...base, { slug: "frightened", modifier: -2, enabled: true }, { slug: "x", modifier: 3, enabled: false }], own, plain: 10 }), { lo: 2, hi: 21 });
+  assert.equal(SI.saveBound({ total: 25, nat: 12, mods: base, own, plain: 10 }), null, "doesn't add up"); assert.equal(SI.saveBound({ total: 22, nat: null, mods: base, own, plain: 10 }), null, "no die");
+});
+t("fights: ranges narrow, cross, and stay apart for creatures that differ", () => {
+  const c = newCard({}), said = [], w = x => { said.push(x); }, add = (truth, b) => SI.addClue(c, "ac", truth, b, w), words = () => SI.clueWords("ac", c.clues.ac);
+  assert.equal(add(17, { lo: 16, hi: null }), true); assert.equal(words(), "AC 16 or more");
+  assert.equal(add(17, { lo: 14, hi: null }), false, "a wider bound changes nothing"); add(17, { lo: null, hi: 18 }); assert.equal(words(), "AC 16 to 18");
+  add(17, { lo: 17, hi: null }); add(17, { lo: null, hi: 17 }); assert.equal(words(), "AC 17");
+  add(20, { lo: 19, hi: 21 }); assert.equal(words(), "AC 17, or 19 to 21 (they differ)"); assert.equal(c.clues.ac.length, 2);
+  assert.equal(add(17, { lo: 18, hi: null }), false); assert.equal(said.length, 1, "one that leaves the truth out is thrown away"); assert.equal(words(), "AC 17, or 19 to 21 (they differ)");
+  assert.deepEqual(SI.narrow([{ k: "a", lo: null, hi: 15 }], "a", { lo: 16 }), { list: [], crossed: true, changed: true });
+  c.known.defences = "all"; assert.equal(add(17, { lo: 17, hi: 17 }), false, "known already");
+});
+t("fights: the words of every clue", () => {
+  const W = (k, ...v) => SI.clueWords(k, v.map(([lo, hi], i) => ({ k: `${i}`, lo, hi })));
+  assert.equal(W("ac", [null, 18]), "AC 18 or less"); assert.equal(W("fortitude", [5, 9]), "Fort +5 to +9"); assert.equal(W("reflex", [7, 7]), "Ref +7"); assert.equal(W("will", [4, null]), "Will +4 or more"); assert.equal(W("will", [-2, 0]), "Will -2 to +0");
+  assert.equal(W("hp", [24, null]), "HP more than 23"); assert.equal(W("hp", [24, 30]), "HP 24 to 30"); assert.equal(W("hp", [30, 30]), "HP 30"); assert.equal(W("hp", [24, null], [40, 40]), "HP more than 23, or 40 (they differ)");
+  assert.equal(W("ac"), ""); assert.equal(W("ac", [17, 17], [17, 17]), "AC 17");
+});
+t("fights: hit points narrow with each kill, and an unclean creature gives nothing", () => {
+  const c = newCard({}), kill = (...blows) => { let rec = null, hp = 30; for (const amount of blows) { const after = Math.max(0, hp - amount), r = SI.hpStep(rec, { before: hp, after, amount, truth: 30 }); rec = r.rec; hp = after; if (r.bound) SI.addClue(c, "hp", 30, r.bound); } return rec; };
+  const words = () => SI.clueWords("hp", c.clues.hp);
+  kill(10, 13); assert.equal(words(), "HP more than 23");
+  assert.deepEqual(kill(10, 13, 20), { dealt: 43, last: 20, clean: false }); assert.equal(words(), "HP 24 to 43");
+  kill(28, 4); assert.equal(words(), "HP 29 to 32"); kill(29, 1); assert.equal(words(), "HP 30");
+  const at = (rec, o) => SI.hpStep(rec, { before: 30, after: 20, amount: 10, truth: 30, ...o });
+  for (const bad of [{ before: 25, after: 15 }, { temp: true }, { amount: NaN }, { amount: 12 }, { after: 0, amount: 12 }]) { const r = at(null, bad); assert.equal(r.bound, null, JSON.stringify(bad)); assert.equal(r.rec.clean, false); }
+  const hurt = at(null).rec; assert.equal(hurt.clean, true);
+  assert.equal(at(hurt, { healing: true }).rec.clean, false); assert.equal(at({ ...hurt, clean: false }, { before: 20, after: 10 }).bound, null, "unclean for good");
+  assert.equal(at(hurt, { before: 24, after: 14 }).rec.clean, false, "it regenerated"); assert.equal(at(null, { healing: true }).rec, null); assert.equal(at(hurt, { before: 20, after: 20, amount: 0 }).rec, hurt, "a blow brought to nothing");
+});
+const dmgCard = (n, apps, name = "Rat 3") => `<section class="damage-taken">\n<span class="statements"><span class="target-name">${name}</span> takes ${n} damage.</span>${apps ? `<span class="iwr" data-visibility="gm" data-applications="${JSON.stringify(apps).replace(/"/g, "&quot;")}"><i></i></span>` : ""}<button type="button">9</button></section>`;
+t("fights: PF2e's damage card is read safely, and an application finds its one entry", () => {
+  assert.deepEqual(SI.statedNumbers(dmgCard(7)), [7]); assert.deepEqual(SI.statedNumbers("<p>12</p>"), []);
+  assert.deepEqual(SI.parseApplications(dmgCard(7, [{ category: "weakness", type: "fire", adjustment: 5 }])), [{ category: "weakness", type: "fire", adjustment: 5 }]);
+  for (const bad of ["", null, '<i data-applications="{oops"></i>', '<i data-applications="{}"></i>']) assert.deepEqual(SI.parseApplications(bad), []);
+  const e = (type, applicationLabel = type, typeLabel = type) => ({ type, applicationLabel, typeLabel, label: `${applicationLabel} 5` });
+  const attrs = { weaknesses: [e("fire")], resistances: [e("physical", "physical (except silver)", "physical"), e("cold")], immunities: [e("poison"), e("custom", "same", "same"), e("custom", "same", "same")] };
+  const at = (category, type, o = {}) => SI.iwrMatch({ category, type, adjustment: -5, ...o }, attrs)?.entry.type ?? null;
+  assert.equal(at("weakness", "fire"), "fire"); assert.equal(at("resistance", "physical (except silver)"), "physical"); assert.equal(at("immunity", "poison"), "poison");
+  assert.equal(at("resistance", "cold", { ignored: true }), null); assert.equal(at("immunity", "poison", { adjustment: 0 }), null, "redirected: nothing was seen"); assert.equal(at("unaffected", "fire"), null); assert.equal(at("reduction", "fire"), null); assert.equal(at("immunity", "same"), null); assert.equal(at("weakness", "acid"), null);
+  assert.deepEqual(SI.iwrLine(S, { key: "weaknesses", entry: { type: "slashing" } }), { sec: "weaknesses", id: "w-slashing" }); assert.deepEqual(SI.iwrLine(S, { key: "immunities", entry: { type: "unconscious" } }), { sec: "resistances", id: "i-unconscious" }); assert.equal(SI.iwrLine(S, { key: "weaknesses", entry: { type: "fire" } }), null);
+});
+t("fights: only a hit that surely shows it strikes a lie through", () => {
+  const roll = { amount: 8, total: 8, instances: [{ type: "fire", total: 6 }, { type: "slashing", total: 2 }, { type: "cold", total: 0, persistent: true }] };
+  const lied = () => { const c = newCard({}); c.lies.weaknesses = { lines: [{ text: "Weakness: fire 5", type: "fire" }], by: "Bo", wrong: false }; c.lies.resistances = { lines: [{ text: "Resistance: cold 5", type: "cold" }], by: "Bo", wrong: false }; return c; };
+  let c = lied(); assert.equal(NOW.settleFightLies(c, SI.dealtTypes(roll)), true); assert.equal(c.lies.weaknesses.wrong, true); assert.equal(c.lies.resistances.wrong, false, "cold never landed");
+  const app = (category, adjustment) => [{ category, type: "x", adjustment }];
+  for (const [o, why] of [[{ amount: 13, applications: app("weakness", 5) }, "a weakness did apply"], [{ amount: 3, applications: app("immunity", -5) }, "an immunity"], [{ amount: 11 }, "doesn't add up"], [{ amount: 0 }, "nothing landed"], [{ total: null }, "no roll"]]) { c = lied(); assert.equal(NOW.settleFightLies(c, SI.dealtTypes({ ...roll, ...o })), false, why); }
+  const cold = { amount: 8, total: 8, instances: [{ type: "cold", total: 8 }] };
+  c = lied(); assert.equal(NOW.settleFightLies(c, SI.dealtTypes({ ...cold, bypass: true })), false, "a bypassed resistance"); assert.equal(NOW.settleFightLies(c, SI.dealtTypes({ ...cold, amount: 4 })), true, "half damage"); assert.equal(c.lies.resistances.wrong, true);
+  assert.ok(SI.dealtTypes({ amount: 3, sure: ["slashing"] }).types.has("physical"));
+});
+t("fights: clues catch a defences lie, and a new lie keeps to them", () => {
+  assert.deepEqual(SI.liedNumbers("AC 20 (x); Fort +10, Ref -2, Will +15"), { ac: 20, fortitude: 10, reflex: -2, will: 15 }); assert.deepEqual(SI.liedNumbers("HP 63; Hardness 5"), { hp: 63 });
+  const c = newCard({}); c.lies.defences = { lines: [{ text: "AC 20; Fort +10, Ref +12, Will +15" }, { text: "HP 63" }], by: "Bo", wrong: false };
+  SI.addClue(c, "ac", 23, { lo: 19, hi: null }); assert.equal(NOW.settleFightLies(c), false);
+  SI.addClue(c, "ac", 25, { lo: 24, hi: null }); assert.equal(NOW.settleFightLies(c), false, "two that differ: unsure");
+  c.clues = {}; SI.addClue(c, "ac", 23, { lo: 21, hi: null }); assert.equal(NOW.settleFightLies(c), true); assert.equal(c.lies.defences.wrong, true);
+  /* a lie told after the clues */
+  const d = newCard({}); SI.addClue(d, "ac", 23, { lo: 22, hi: 25 }); SI.addClue(d, "hp", 90, { lo: 90, hi: 90 });
+  const lie = lieLines(d, sec("defences"), facts, () => 0), n = SI.liedNumbers(lie[0].text).ac;
+  assert.ok(n >= 22 && n <= 25 && n !== 23, lie[0].text); assert.deepEqual(lie[1], { id: "hp" }, "pinned: no false HP");
+  SI.addClue(d, "ac", 23, { lo: 23, hi: 23 }); for (const [k, v] of Object.entries(facts.saves)) SI.addClue(d, k, v, { lo: v, hi: v });
+  assert.equal(lieIsTruth(sec("defences"), lieLines(d, sec("defences"), facts, () => 0)), true);
+  const e = newCard({}); SI.seeAttack(e, "k-fangs", { name: "Fangs", ranged: false }, [{ type: "piercing" }]);
+  assert.equal(lieLines(e, sec("attacks"), facts, () => 0)[0].text, "Melee Fangs +14 (reach 10 feet), 2d6+7 piercing");
+});
+t("fights: what was seen on the card: partly, marked, replaced by the truth, cleared by Hide", () => {
+  const c = newCard({});
+  assert.equal(SI.seeAttack(c, "k-fangs", { name: "Fangs", ranged: false }), true); assert.equal(SI.seeAttack(c, "k-fangs", { name: "Fangs", ranged: false }), false);
+  assert.deepEqual(SI.seenBits(c, "attacks"), [{ id: "seen-k-fangs", text: "Melee Fangs" }]);
+  SI.seeAttack(c, "k-fangs", { name: "Fangs" }, SI.typesSeen([{ formula: "2d6+7", type: "piercing" }, { formula: "1d6", type: "fire", category: "persistent" }], [{ type: "fire", category: "persistent" }, { type: "cold" }, { type: "piercing" }]));
+  assert.equal(SI.seenBits(c, "attacks")[0].text, "Melee Fangs, piercing plus persistent fire");
+  assert.deepEqual(SI.typesSeen([{ type: "piercing" }], [{ type: "slashing" }]), [{ type: "slashing" }]);
+  const v = sectionView(c, sec("attacks")); assert.equal(v.state, "partial"); assert.equal(v.lines.length, 0); assert.ok(!/16|2d6|reach/.test(JSON.stringify([v.bits, c])), "no bonus, dice or reach");
+  assert.equal(partyState(c, "attacks", 1), "partial");
+  SI.seeSpell(c, "s-x", "Fear"); SI.seeSpell(c, "s-x", "Heal"); assert.equal(SI.seeSpell(c, "s-x", "Fear"), false); assert.equal(SI.seenBits(c, "spells")[0].text, "Cast Fear, Heal");
+  assert.equal(SI.seeLine(c, "abilities", "a-hydra-regeneration"), true); assert.equal(SI.seeLine(c, "abilities", "a-hydra-regeneration"), false); assert.equal(SI.bySight(c, "abilities", "a-hydra-regeneration"), true);
+  recordSeen(c, S); assert.equal(c.seen.abilities.length, 1); assert.equal(c.total.abilities, 2); assert.equal(partyState(c, "abilities", 2), "partial"); assert.equal(c.identified, false);
+  const [row] = rowsFor({ k: c }, false, SECTION_KEYS); assert.equal(row.name, "Unknown creature"); assert.equal(row.partial, 3); assert.equal(row.known, 0);
+  /* beside a lie that left it out */
+  c.lies.abilities = { lines: [], by: "Bo", wrong: false }; assert.deepEqual(sectionView(c, sec("abilities")).more.map(l => l.id), ["a-hydra-regeneration"]);
+  c.known.attacks = "all"; assert.deepEqual(SI.seenBits(c, "attacks"), []); assert.equal(SI.seeAttack(c, "k-fangs", { name: "Fangs" }), false);
+  SI.addClue(c, "ac", 23, { lo: 20, hi: null }); SI.addClue(c, "reflex", 12, { lo: 8, hi: null }); SI.addClue(c, "will", 10, { lo: 8, hi: 12 }); SI.addClue(c, "hp", 90, { lo: 24, hi: null });
+  assert.deepEqual(SI.seenBits(c, "defences").map(b => b.text), ["AC 20 or more", "Ref +8 or more; Will +8 to +12", "HP more than 23"]);
+  c.known.defences = ["hp"]; assert.equal(SI.seenBits(c, "defences").length, 2); SI.clearSight(c, "defences"); assert.deepEqual(c.clues, {});
+});
+t("fights: the player's section shows what was seen and nothing hidden", async () => {
+  const c = newCard({ name: "Hydra" }); SI.seeAttack(c, "k-fangs", { name: "<b>Fangs", ranged: false }); SI.addClue(c, "ac", 23, { lo: 20, hi: 24 }); SI.seeLine(c, "abilities", "a-head-regrowth");
+  const draw = Object.create(CARD.CardApp.prototype); draw.actor = {}; draw.picked = null; draw.sections = S;
+  const html = S.map(s => draw.playerSection(c, s)).join("");
+  assert.match(html, /Partly seen/); assert.ok(!/>Known</.test(html)); assert.equal(html.match(/rk-eye/g).length, 3); assert.match(html, /Seen in a fight/); assert.match(html, /&lt;b&gt;Fangs/); assert.match(html, /AC 20 to 24/);
+  for (const hidden of ["Hydra", "23", "+16", "2d6", "slashing", "Reactive", "HP 90", "Regeneration"]) assert.ok(!html.includes(hidden), hidden);
+  assert.match(draw.gmSection(c, sec("defences")), /data-gm="hide".*AC 23.*The party saw: AC 20 to 24/s);
+});
+/* the hooks, on made-up PF2e cards */
+function fight({ hp = 20, started = true, hidden = false } = {}) {
+  const g = goblin("fg", "Goblin Warrior"); uuids.set(SRC, { name: "Goblin Warrior" });
+  g.system.attributes = { ac: { value: 15 }, hp: { value: hp, max: 20 } }; g.armorClass = { modifiers: [{ slug: "frightened", modifier: -2 }] };
+  g.saves = { reflex: { mod: 7, modifiers: [{ slug: "base", modifier: 7 }] } };
+  g.attributes = { weaknesses: [{ type: "fire", value: 5, label: "fire 5", applicationLabel: "fire", typeLabel: "fire" }], resistances: [], immunities: [] };
+  g.itemTypes.melee = [{ id: "m1", name: "Dogslicer", isRanged: false, system: { traits: { value: [] }, range: {}, damageRolls: { a: { damage: "1d6", damageType: "slashing" } } } }];
+  g.itemTypes.action = [{ id: "a1", type: "action", name: "Scuttle", system: { actionType: { value: "reaction" }, description: { value: "<p>It scuttles.</p>" } } }, { id: "a2", type: "action", name: "Secret Aura", system: { actionType: { value: "passive" }, description: { value: "" } } }];
+  const items = [...g.itemTypes.melee, ...g.itemTypes.action]; g.items = { find: f => items.find(f), get: id => items.find(i => i.id === id) ?? null, filter: f => items.filter(f) };
+  const token = { id: "T1", documentName: "Token", uuid: "Scene.S1.Token.T1", hidden, actor: g, texture: { src: "t.png" }, parent: { id: "S1", tokens: [] } };
+  uuids.set(token.uuid, token);
+  const combat = { started, flags: {}, combatants: [{ tokenId: "T1", sceneId: "S1" }], async update(u) { for (const [k, v] of Object.entries(u)) ((this.flags["angel-recall-knowledge"] ??= {}).hp ??= {})[k.split(".").pop()] = JSON.parse(JSON.stringify(v)); } };
+  game.combats = [combat]; game.scenes = { get: () => ({ tokens: { get: id => (id === "T1" ? token : null) } }) }; game.messages = { contents: [] };
+  game.pf2e.settings = { iwr: true, metagame: { results: true } };
+  resetSettings({}); written.length = 0;
+  let n = 0;
+  const post = async (pf2e, o = {}) => { const m = { id: `M${++n}`, whisper: [], blind: false, speaker: { scene: "S1", token: "T1" }, content: "", rolls: [], flags: { pf2e }, ...o }; game.messages.contents.push(m); await WA.learnFrom(WA.readCard(m)); return m; };
+  const blow = (amount, apps, o = {}) => { const h = g.system.attributes.hp, was = h.value; h.value = Math.max(0, was - amount); return post({ context: { type: "damage-taken", options: [] }, origin: { type: "weapon", uuid: "Actor.pc.Item.w" }, appliedDamage: { uuid: g.uuid, isHealing: false, updates: [{ path: "system.attributes.hp.value", value: was - h.value }] } }, { content: dmgCard(amount, apps), ...o }); };
+  return { g, token, combat, post, blow, card: () => cards()[KEY] };
+}
+const attackOn = (total, dc = 15) => [{ context: { type: "attack-roll", dc: { slug: "armor", value: dc }, target: { token: "Scene.S1.Token.T1" } } }, { rolls: [{ total }], speaker: {} }];
+t("fights, the hooks: an attack against it, its Strike, its reaction, its save", async () => {
+  const f = fight();
+  await f.post(...attackOn(15)); await f.post(...attackOn(14));   /* AC 15 while frightened 2: the plain one is 17 */
+  assert.equal(SI.clueWords("ac", f.card().clues.ac), "AC 17"); assert.equal(f.card().identified, false); assert.equal(f.card().name, "Goblin Warrior");
+  const own = id => ({ uuid: `${f.g.uuid}.Item.${id}`, actor: f.g.uuid });
+  await f.post({ context: { type: "attack-roll" }, origin: { ...own("m1"), type: "melee" } }, { rolls: [{ total: 9 }] });
+  assert.equal(SI.seenBits(f.card(), "attacks")[0].text, "Melee Dogslicer");
+  await f.post({ context: { type: "damage-roll" }, origin: { ...own("m1"), type: "melee" } }, { rolls: [{ instances: [{ type: "slashing", total: 4, componentTotal: () => 0 }] }] });
+  assert.equal(SI.seenBits(f.card(), "attacks")[0].text, "Melee Dogslicer, slashing");
+  await f.post({ origin: { ...own("a1"), type: "action" } });
+  assert.deepEqual(f.card().known.reactions, ["re-scuttle"]); assert.equal(f.card().seen.reactions[0].desc.includes("scuttles"), true); assert.ok(!JSON.stringify(f.card()).includes("Aura"), "nothing unused");
+  await f.post({ context: { type: "saving-throw" }, modifierName: "reflex", modifiers: [{ slug: "base", modifier: 7, enabled: true }] }, { rolls: [{ total: 19, dice: [{ total: 12 }] }] });
+  assert.equal(SI.clueWords("reflex", f.card().clues.reflex), "Ref -1 to +18");
+});
+t("fights, the hooks: blows teach its weakness and its hit points; a spent one gives no more", async () => {
+  const f = fight();
+  await f.blow(12, [{ category: "weakness", type: "fire", adjustment: 5 }]);
+  assert.deepEqual(f.card().known.weaknesses, ["w-fire"]); assert.equal(SI.clueWords("hp", f.card().clues.hp), "HP more than 12");
+  await f.blow(9); assert.equal(SI.clueWords("hp", f.card().clues.hp), "HP 13 to 21"); assert.deepEqual(f.combat.flags["angel-recall-knowledge"].hp.T1, { dealt: 21, last: 9, clean: false });
+  const g = fight({ hp: 15 }); await g.blow(5); assert.equal(g.card(), undefined, "not at full HP when first hurt"); assert.equal(g.combat.flags["angel-recall-knowledge"].hp.T1.clean, false);
+});
+t("fights, the hooks: hidden, whispered, out of a fight, kept off, unseen or switched off teach nothing", async () => {
+  const no = async (f, o = {}) => { const [a, b] = attackOn(15); await f.post(a, { ...b, ...o }); assert.deepEqual(cards(), {}); assert.equal(written.length, 0); };
+  await no(fight({ hidden: true })); await no(fight({ started: false })); await no(fight(), { whisper: ["gm1"] }); await no(fight(), { blind: true });
+  const off = fight(); off.g.flags["angel-recall-knowledge"].none = true; await no(off); delete off.g.flags["angel-recall-knowledge"].none;
+  STUB.setSetting("angel-recall-knowledge.fights", false); await no(fight()); STUB.setSetting("angel-recall-knowledge.fights", true);
+  const dark = fight(); game.pf2e.settings.metagame.results = false; await no(dark);
+  const f = fight(), get = game.modules.get; f.token.parent.tokens = [{ id: "PC", actor: { type: "character", hasPlayerOwner: true } }];
+  try {
+    let state = "undetected"; game.modules.get = id => (id === "pf2e-visioner" ? { active: true, api: { getVisibility: () => state } } : {});
+    await no(f); state = "observed"; await f.post(...attackOn(15)); assert.ok(f.card());
+    /* Toolbelt's anonymous ability card: nothing until the GM reveals it */
+    const h = fight(); game.modules.get = id => (id === "pf2e-toolbelt" ? { active: true } : {}); STUB.setSetting("pf2e-toolbelt.anonymous.action", true);
+    const m = await h.post({ origin: { uuid: `${h.g.uuid}.Item.a1`, type: "action" } }); assert.deepEqual(cards(), {});
+    m.flags["pf2e-toolbelt"] = { anonymous: { revealed: true } }; STUB.hooks.updateChatMessage[0](m, { flags: { "pf2e-toolbelt": { anonymous: { revealed: true } } } }); await WA.learnFrom([]);
+    assert.deepEqual(h.card().known.reactions, ["re-scuttle"]);
+    /* a save in Toolbelt's Target Helper, with no card of its own; a private one says nothing */
+    const save = { statistic: "reflex", value: 19, die: 12, private: false, modifiers: [{ slug: "base", modifier: 7, excluded: false }] };
+    const th = { targets: ["Scene.S1.Token.T1"], saveVariants: { null: { saves: { T1: save } } } }, msg = { whisper: [], blind: false, flags: { "pf2e-toolbelt": { targetHelper: th } } };
+    assert.equal(WA.readTargetSaves(msg, th).length, 1); save.private = true; assert.equal(WA.readTargetSaves(msg, th).length, 0);
+  } finally { game.modules.get = get; }
+});
+t("fights: old cards get the new fields; Hide clears what was seen", async () => {
+  const all = { k: { v: 2, known: {}, lies: {}, chars: {}, total: {}, seen: {}, head: "" } }; assert.equal(migrateCards(all), true); assert.equal(all.k.v, 3); assert.deepEqual([all.k.sight, all.k.clues], [{}, {}]);
+  const f = fight(); await f.post(...attackOn(15)); await handleEdit({ op: "hide", kind: KEY, sec: "defences", targetUuid: f.g.uuid }); assert.deepEqual(f.card().clues, {});
+});
+
 for (const [name, f] of tests) {
   try { await f(); n++; } catch (e) { failed.push(name); console.error(`FAIL: ${name}\n`, e); }
 }

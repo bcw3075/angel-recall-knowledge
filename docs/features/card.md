@@ -32,6 +32,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 - **What the party knows is counted one way** (0.2.0, RK-5): the GM's view ("Party knows", "Party knows part", the GM tools' count) and "What we know" use `partyState`, exactly what the player's card shows; Hide is offered whenever the party has anything in a section, lines learned one at a time included.
 - **The card follows its creature** (0.2.0, RK-10): an open card reads the creature again when it or its items change, and closes on players' pages when the GM keeps it off the cards; a deleted creature's open card goes on from what the card kept.
 - **More of the stat block, as PF2e prints it** (0.2.0): persistent, splash and precision damage keep that word (RK-4); the Skills line has the creature's Lores and leaves out the untrained skills PF2e adds (RK-7); innate spells show their uses a day, "(×3)" (RK-17; at will and constant are in PF2e's own names); an attack effect with no name shows its slug (RK-8); the "about" text is cut at a sentence end with "…" (RK-20).
+- **What was seen in a fight** (0.4.0, `docs/features/fights.md`): an eye mark on the line for players and GM, "Partly seen" for a section known only that way, "The party saw: …" under the GM's true lines, and Hide offered for it. Beside a lie the party believes, whole lines and spells seen since show too; attacks and number clues don't (the lie words those itself).
 - **The name** shows to players only once the creature is identified (any success); until then "Unknown creature", "Level ?".
 - **A prepared caster's spells come from its slots** (0.2.1): under the rank of the slot they are in (Dispel Magic in a 4th-rank slot is there, not under 2nd), twice when prepared twice ("×2"), used slots too (what it is, not how it is doing). Spells it knows but has in no slot are a last list, "Not prepared". A spontaneous caster's ranks say how many slots it has.
 - **Rituals** (0.2.1): their own line with their DC (they belong to no spellcasting entry, so they were missing).
@@ -80,6 +81,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 - (cd-21) {live} 0.3.0: a card dragged and resized opens there again after closing and after a reload; a second card opens a step down and right.
 - (cd-22) {live} 0.3.0: Show and Hide on a section, one press each; a picked section near the bottom stays in sight; "Forget this card" names the creature, and Keep it changes nothing.
 - (cd-23) {unit} 0.3.0: no colour or text size of the module's own; the free spot for a window (the unit tests).
+- (cd-24) {live} {player} 0.4.0: the eye mark, "Partly seen" and the GM's "The party saw" lines, readable in both themes, as GM and as Test Player.
 - (cd-15) {unit} 0.2.1: slots, rituals, notes, empty DCs, DCs in texts (the unit tests); `tools/test/packs.mjs` runs every creature of PF2e's packs through the card.
 
 ## Traps

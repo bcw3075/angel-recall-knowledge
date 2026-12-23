@@ -90,6 +90,11 @@ const ordinal = n => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2
  *   item). A base modifier's `source` is null; an effect rule's is the effect item's uuid (both read live
  *   2026-12-18). A modifier with no way to tell is kept: its own abilities' bonuses and elite and weak always stay in. */
 export function tempPart(stat, actor) {
+  const temp = isTemp(actor);
+  return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
+}
+/* is a modifier one of those? */
+export function isTemp(actor) {
   const effects = (actor?.items?.filter?.(i => i.type === "effect" || i.type === "condition") ?? []);
   /* a rule's modifier is labelled with the short name ("Heroism" from "Spell Effect: Heroism"); its source, a uuid
    * ending in the effect item's id, is what PF2e 8.7.2 gives (read live, 2026-12-18), the names are the fallback */
@@ -98,8 +103,17 @@ export function tempPart(stat, actor) {
   const names = new Set(effects.flatMap(i => i.name ? [i.name, short(i.name)] : []));
   const fromEffect = m => { const it = m.source ? actor?.items?.get?.(String(m.source).split(".").pop()) : null; return it ? ["effect", "condition"].includes(it.type) : slugs.has(m.slug) || names.has(m.label); };
   /* a raised shield's bonus comes from PF2e's own shield state, with no source (read live 2026-12-18) */
-  const temp = m => m.slug in (CONFIG.PF2E.conditionTypes ?? {}) || m.slug === "raised-shield" || fromEffect(m);
-  return (stat?.modifiers ?? []).filter(m => m.enabled !== false && !m.ignored && temp(m)).reduce((a, m) => a + Number(m.modifier ?? 0), 0);
+  return m => m.slug in (CONFIG.PF2E.conditionTypes ?? {}) || m.slug === "raised-shield" || fromEffect(m);
+}
+const steadyOf = (actor, stat, v) => (v == null ? v : Number(v) - tempPart(stat, actor));
+/* the defences as the card shows them, read at once (also for a fight's clues, watch.mjs) */
+export function numbersOf(actor) {
+  const s = actor.system;
+  return {
+    ac: steadyOf(actor, actor.armorClass, s.attributes?.ac?.value),
+    hp: steadyOf(actor, s.attributes?.hp, s.attributes?.hp?.max),   /* drained lowers PF2e's maximum: a modifier on it (0.2.2) */
+    saves: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, actor.saves?.[k] ? steadyOf(actor, actor.saves[k], actor.saves[k].mod) : null]).filter(([, v]) => v != null)),
+  };
 }
 
 /* the plain damage types among an entry's exceptions (an exception can also be a definition of its own) */
@@ -264,7 +278,7 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
   const own_ = lentBy(actor);
   /* an elite or weak creature's DCs and damage are only adjusted when its text is enriched (traps doc), so its words are always read that way (0.2.2) */
   const adjusted = !!(actor.isElite || actor.isWeak || s.attributes?.adjustment);
-  const steady = (stat, v) => (v == null ? v : Number(v) - tempPart(stat, actor));
+  const steady = (stat, v) => steadyOf(actor, stat, v), nums = numbersOf(actor);
   const traits = own_.traits([...(s.traits?.value ?? [])]);
   const weakT = CONFIG.PF2E.weaknessTypes ?? {}, resT = CONFIG.PF2E.resistanceTypes ?? {};
   const attrs = actor.attributes ?? s.attributes ?? {};
@@ -277,7 +291,7 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
   }));
   const abilities = [], reactions = [];
   for (const { a, html, desc } of described) {
-    const entry = { name: a.name, actions: actionsWord(a), traits: (a.system.traits?.value ?? []).map(traitLabel), html, desc };
+    const entry = { item: a.id, name: a.name, actions: actionsWord(a), traits: (a.system.traits?.value ?? []).map(traitLabel), html, desc };
     (a.system.actionType?.value === "reaction" ? reactions : abilities).push(entry);
   }
   /* an effect with no item and no PF2e name still shows, by its own slug (RK-8) */
@@ -291,7 +305,7 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
     const inc = m.system.range?.increment, max = m.system.range?.max;
     const st = strikeOf(m);
     return {
-      name: m.name, bonus: st?.totalModifier != null ? steady(st, st.totalModifier) : Number(m.system.bonus?.value ?? 0), ranged: !!m.isRanged,
+      item: m.id, name: m.name, bonus: st?.totalModifier != null ? steady(st, st.totalModifier) : Number(m.system.bonus?.value ?? 0), ranged: !!m.isRanged,
       range: m.isRanged && inc ? `range increment ${inc} feet` : m.isRanged && max ? `range ${max} feet` : reach ? `reach ${reach.split("-")[1]} feet` : "",
       traits: t.filter(x => !/^reach-\d+/.test(x) && !/^range-/.test(x)).map(traitLabel),
       /* `category`: persistent, splash or precision (read live 2026-12-18: "category": "persistent") (RK-4) */
@@ -306,7 +320,7 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
     /* a stat block that gives no spell attack (or no DC) keeps a 0 there, which PF2e still prepares as a number: left out, not "+0" (0.2.1) */
     const typed = (e._source ?? e).system?.spelldc, has = k => actor.type !== "npc" || !typed || !!Number(typed[k]);
     return {
-      name: e.name, ranks,
+      item: e.id, name: e.name, ranks,
       dc: !has("dc") ? null : stat?.dc?.value != null ? steady(stat.dc, stat.dc.value) : e.system.spelldc?.dc ?? null,
       attack: !has("value") ? null : stat?.check?.mod != null ? steady(stat.check, stat.check.mod) : e.system.spelldc?.value ?? null,
     };
@@ -316,7 +330,7 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
   if (rituals.length) {
     const byRank = new Map();
     for (const sp of rituals) { const r = Number(sp.rank ?? sp.system.level?.value ?? 1); byRank.set(r, [...(byRank.get(r) ?? []), sp.name]); }
-    spells.push({ name: "Rituals", dc: Number(s.spellcasting?.rituals?.dc) || null, attack: null, ranks: [...byRank.keys()].sort((a, b) => b - a).map(r => ({ label: ordinal(r), spells: tally(byRank.get(r)) })) });
+    spells.push({ item: "rituals", name: "Rituals", dc: Number(s.spellcasting?.rituals?.dc) || null, attack: null, ranks: [...byRank.keys()].sort((a, b) => b - a).map(r => ({ label: ordinal(r), spells: tally(byRank.get(r)) })) });
   }
   const per = actor.perception ?? null;
   const senses = own_.senses(s.perception?.senses).map(x => x.label ?? x.type).filter(Boolean);
@@ -352,8 +366,8 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
     traits: traits.map(traitLabel),
     falseTraits: FALSE_TRAITS.filter(t => !traits.includes(t)).map(traitLabel),
     about,
-    ac: steady(actor.armorClass, s.attributes?.ac?.value), hp: steady(s.attributes?.hp, s.attributes?.hp?.max), /* drained lowers PF2e's maximum: a modifier on it (0.2.2) */ hpDetails: s.attributes?.hp?.details ?? "", hardness: s.attributes?.hardness?.value ?? 0,
-    saves: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, actor.saves?.[k] ? steady(actor.saves[k], actor.saves[k].mod) : null]).filter(([, v]) => v != null)),
+    ac: nums.ac, hp: nums.hp, hpDetails: s.attributes?.hp?.details ?? "", hardness: s.attributes?.hardness?.value ?? 0,
+    saves: nums.saves,
     acNote: besides(source.attributes?.ac?.details ?? s.attributes?.ac?.details),
     saveNotes: Object.fromEntries(["fortitude", "reflex", "will"].map(k => [k, besides((source.saves?.[k] ?? s.saves?.[k])?.saveDetail)]).filter(([, v]) => v)),
     allSaves: s.attributes?.allSaves?.value ?? "",

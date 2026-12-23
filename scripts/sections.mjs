@@ -82,7 +82,7 @@ export function spellText(e) {
   return ranks ? `${head}; ${ranks}` : head;
 }
 
-/* facts -> [{ key, name, lines: [{ id, text, html?, data? }] }] */
+/* facts -> [{ key, name, lines: [{ id, text, html?, data?, item? }] }]; `item`: the id of the creature's item the line is about (0.4.0) */
 export function buildSections(f) {
   const out = {};
   const add = (key, id, text, extra = {}) => { (out[key] ??= []).push({ id, text, ...extra }); };
@@ -101,11 +101,11 @@ export function buildSections(f) {
   for (const r of f.resistances ?? []) add("resistances", `r-${r.type}`, `Resistance: ${r.label}`, { data: r });
   for (const i of f.immunities ?? []) add("resistances", `i-${i.type}`, `Immune to ${i.label}`, { data: i });
 
-  const ability = (key, prefix, a) => add(key, `${prefix}-${slugOf(a.name)}`, `${a.name}${a.actions ? ` (${a.actions})` : ""}${a.traits?.length ? ` [${list(a.traits)}]` : ""}`, { html: a.html ?? "", desc: a.desc ?? "" });
+  const ability = (key, prefix, a) => add(key, `${prefix}-${slugOf(a.name)}`, `${a.name}${a.actions ? ` (${a.actions})` : ""}${a.traits?.length ? ` [${list(a.traits)}]` : ""}`, { html: a.html ?? "", desc: a.desc ?? "", item: a.item });
   for (const a of f.abilities ?? []) ability("abilities", "a", a);
   for (const a of f.reactions ?? []) ability("reactions", "re", a);
-  for (const a of f.attacks ?? []) add("attacks", `k-${slugOf(a.name)}`, attackText(a), { data: a });
-  for (const e of f.spells ?? []) add("spells", `s-${slugOf(e.name)}`, spellText(e), { data: e });
+  for (const a of f.attacks ?? []) add("attacks", `k-${slugOf(a.name)}`, attackText(a), { data: a, item: a.item });
+  for (const e of f.spells ?? []) add("spells", `s-${slugOf(e.name)}`, spellText(e), { data: e, item: e.item });
 
   if (f.perception != null) add("senses", "perception", `Perception ${sign(f.perception)}${f.senses?.length ? `; ${list(f.senses)}` : ""}`, { data: { perception: f.perception, senses: f.senses } });
   if (f.speeds?.length || f.speedNote) add("senses", "speed", speedText(f.speeds, f.speedNote), { data: { speeds: f.speeds, note: f.speedNote } });

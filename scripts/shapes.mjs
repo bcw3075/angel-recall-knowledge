@@ -11,6 +11,31 @@ export function missingShapes() {
     has(() => npc.identificationDCs?.standard?.dc != null && Array.isArray(npc.identificationDCs.skills), "identificationDCs");
     has(() => npc.system.movement?.speeds || npc.system.attributes?.speed, "speeds");
     has(() => Array.isArray(npc.system.actions), "NPC strikes (system.actions)");
+    /* learning from fights (0.4.0) */
+    has(() => Array.isArray(npc.saves?.reflex?.modifiers) && Number.isFinite(npc.saves.reflex.mod), "saves' modifiers");
+    has(() => ["weaknesses", "resistances", "immunities"].every(k => Array.isArray(npc.attributes[k])), "attributes' weaknesses, resistances and immunities");
+    has(() => game.actors.filter(a => a.type === "npc").flatMap(a => [...a.attributes.weaknesses, ...a.attributes.resistances]).slice(0, 40).every(x => typeof x.type === "string" && typeof x.applicationLabel === "string" && typeof x.typeLabel === "string"), "weakness and resistance labels");
   }
+  has(() => typeof game.pf2e.settings.metagame.results === "boolean" && typeof game.pf2e.settings.iwr === "boolean", "pf2e.settings (metagame.results, iwr)");
   return miss;
+}
+
+/* The chat cards that learning from fights reads (0.4.0), for the page check only: how many of each kind the chat holds, and what looks
+ * wrong in them. An empty chat proves nothing, so it isn't part of the warning at `ready`. */
+export function chatShapes() {
+  const seen = { "attack-roll": 0, "saving-throw": 0, "damage-roll": 0, "damage-taken": 0, iwr: 0 }, odd = new Set();
+  for (const m of (game.messages?.contents ?? []).slice(-300)) {
+    const f = m.flags?.pf2e, c = f?.context;
+    if (!c?.type || !(c.type in seen)) continue;
+    seen[c.type]++;
+    if (c.type === "attack-roll" && c.target && !["armor", "ac", "fortitude", "reflex", "will"].includes(String(c.dc?.slug ?? "").replace(/-dc$/, ""))) odd.add(`attack roll DC slug: ${c.dc?.slug}`);
+    if (c.type === "saving-throw" && (!["fortitude", "reflex", "will"].includes(f.modifierName) || !Array.isArray(f.modifiers))) odd.add(`saving throw: modifierName ${f.modifierName}, modifiers ${typeof f.modifiers}`);
+    if (c.type === "damage-roll" && !Array.isArray(m.rolls?.[0]?.instances)) odd.add("damage roll without instances");
+    if (c.type === "damage-taken") {
+      if (!m.content.includes("statements")) odd.add("damage taken without statements");
+      if (m.content.includes("data-applications")) seen.iwr++;
+      if (f.appliedDamage && !Array.isArray(f.appliedDamage.updates)) odd.add("appliedDamage without updates");
+    }
+  }
+  return { seen, odd: [...odd] };
 }
