@@ -84,10 +84,14 @@ const NAME = { ac: "AC", fortitude: "Fort", reflex: "Ref", will: "Will", hp: "HP
 /* "AC 16 to 18", "AC 17", "Will +4 or more", "HP more than 23", "AC 17, or 19 to 21 (they differ)". `own`, for the GM's view: the key of the
  * number of the creature the card is open for, so each range says whose it is ("AC 17 (this one), or 19 to 21 (another of this kind)") */
 export const clueKey = (key, n) => textKey(`${key}:${n}`);
+/* A save's range too wide to tell the table anything ("Will -5 to +14", from one roll of its own): kept and narrowed, but not said until it is
+ * SAVE_SPAN wide or less. Everything that asks whether there is a clue to show goes by the words (seenBits), so this is the one place. */
+const SAVE_SPAN = 10;
+export const tooWide = (key, { lo, hi }) => SAVES.includes(key) && lo != null && hi != null && hi - lo > SAVE_SPAN;
 export function clueWords(key, list, own = null) {
   const n = x => (SAVES.includes(key) ? sign(x) : String(x));
   const at = v => v.lo ?? v.hi;
-  const said = [...(list ?? [])].filter(v => at(v) != null).sort((a, b) => at(a) - at(b)).map(v =>
+  const said = [...(list ?? [])].filter(v => at(v) != null && !tooWide(key, v)).sort((a, b) => at(a) - at(b)).map(v =>
     (v.lo === v.hi ? n(v.lo) : v.hi == null ? (key === "hp" ? `more than ${v.lo - 1}` : `${n(v.lo)} or more`) : v.lo == null ? `${n(v.hi)} or less` : `${n(v.lo)} to ${n(v.hi)}`) + (own === null ? "" : v.k === own ? " (this one)" : " (another of this kind)"));
   const words = [...new Set(said)];
   return words.length ? `${NAME[key]} ${words.join(", or ")}${words.length > 1 && own === null ? " (they differ)" : ""}` : "";

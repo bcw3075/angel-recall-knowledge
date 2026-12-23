@@ -732,6 +732,25 @@ t("fights: the words of every clue", () => {
   assert.equal(W("hp", [24, null]), "HP more than 23"); assert.equal(W("hp", [24, 30]), "HP 24 to 30"); assert.equal(W("hp", [30, 30]), "HP 30"); assert.equal(W("hp", [24, null], [40, 40]), "HP more than 23, or 40 (they differ)");
   assert.equal(W("ac"), ""); assert.equal(W("ac", [17, 17], [17, 17]), "AC 17");
 });
+t("fights: a save's range wider than 10 is kept but not said, and its section isn't seen", () => {
+  const W = (k, ...v) => SI.clueWords(k, v.map(([lo, hi], i) => ({ k: `${i}`, lo, hi })));
+  for (const [k, name] of [["fortitude", "Fort"], ["reflex", "Ref"], ["will", "Will"]]) {
+    assert.equal(W(k, [-5, 14]), ""); assert.equal(W(k, [2, 13]), "", "11 wide"); assert.equal(W(k, [2, 12]), `${name} +2 to +12`, "10 wide");
+    assert.equal(W(k, [6, null]), `${name} +6 or more`); assert.equal(W(k, [null, 14]), `${name} +14 or less`); assert.equal(W(k, [7, 7]), `${name} +7`);
+    assert.equal(W(k, [-5, 14], [8, 12]), `${name} +8 to +12`, "only the other, and no \"they differ\"");
+  }
+  assert.equal(W("ac", [10, 25]), "AC 10 to 25"); assert.equal(W("hp", [24, 43]), "HP 24 to 43");
+  /* the only thing seen in Defences: nothing shows anywhere */
+  const c = newCard({}), D0 = sec("defences"), gm = () => { const d = drawing(); d.asPlayer = false; return d.gmSection(c, D0); }, player = () => drawing().playerSection(c, D0);
+  const note = () => { const d = drawing(); d.facts = { name: "x" }; return d.cardHTML(c); };
+  assert.equal(SI.addClue(c, "will", 10, { lo: -5, hi: 14 }), true); assert.equal(c.clues.will.length, 1);
+  assert.deepEqual(SI.seenBits(c, "defences"), []); assert.equal(sectionView(c, D0).state, "hidden"); assert.equal(partyState(c, "defences", D0.lines.length, D0.lines), "hidden");
+  assert.deepEqual(rowsFor({ k: c }, false, SECTION_KEYS), []);
+  assert.match(player(), />Unknown</); assert.ok(!/rk-eye|Partly/.test(player())); assert.ok(!note().includes("Seen in a fight")); assert.ok(!gm().includes("The party saw")); assert.match(gm(), /Hidden from party/); assert.ok(!gm().includes('data-gm="hide"'));
+  /* a second roll brings it to 10 wide: 4 to 14 */
+  SI.addClue(c, "will", 10, { lo: 4, hi: 23 }); assert.deepEqual(SI.seenBits(c, "defences").map(b => b.text), ["Will +4 to +14"]);
+  assert.equal(sectionView(c, D0).state, "partial"); assert.match(player(), />Partly seen</); assert.ok(note().includes("rk-seen-note")); assert.match(gm(), /The party saw: Will \+4 to \+14/);
+});
 t("fights: hit points narrow with each kill, and an unclean creature gives nothing", () => {
   const c = newCard({}), kill = (...blows) => { let rec = null, hp = 30; for (const amount of blows) { const after = Math.max(0, hp - amount), r = SI.hpStep(rec, { before: hp, after, amount, truth: 30 }); rec = r.rec; hp = after; if (r.bound) SI.addClue(c, "hp", 30, r.bound); } return rec; };
   const words = () => SI.clueWords("hp", c.clues.hp);
@@ -842,7 +861,7 @@ t("fights, the hooks: an attack against it, its Strike, its reaction, its save",
   await f.post({ origin: { ...own("a1"), type: "action" } });
   assert.deepEqual(f.card().known.reactions, ["re-scuttle"]); assert.equal(f.card().seen.reactions[0].desc.includes("scuttles"), true); assert.ok(!JSON.stringify(f.card()).includes("Aura"), "nothing unused");
   await f.post({ context: { type: "saving-throw" }, modifierName: "reflex", modifiers: [{ slug: "base", modifier: 7, enabled: true }] }, { rolls: [{ total: 19, dice: [{ total: 12 }] }] });
-  assert.equal(SI.clueWords("reflex", f.card().clues.reflex), "Ref -1 to +18");
+  assert.deepEqual(f.card().clues.reflex.map(({ lo, hi }) => [lo, hi]), [[-1, 18]]); assert.equal(SI.clueWords("reflex", f.card().clues.reflex), "", "kept, but too wide to say");
 });
 t("fights, the hooks: blows teach its weakness and its hit points; a spent one gives no more", async () => {
   const f = fight();
