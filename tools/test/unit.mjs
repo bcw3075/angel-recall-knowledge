@@ -689,7 +689,7 @@ t("0.2.2: Hide takes a lie away with the section", async () => {
 });
 
 /* ---- 0.4.0: learning from fights ---- */
-const SI = await import("../../scripts/sight.mjs"), WA = await import("../../scripts/watch.mjs"), STUB = await import("./stubs.mjs"), CARD = await import("../../scripts/card.mjs");
+const SI = await import("../../scripts/sight.mjs"), WA = await import("../../scripts/watch.mjs"), STUB = await import("./stubs.mjs"), FA = await import("../../scripts/facts.mjs"), CARD = await import("../../scripts/card.mjs");
 t("fights: the gate teaches only what the table saw", () => {
   const ok = { on: true, message: { whisper: [], blind: false, mode: "public" }, type: "npc", inFight: true, hidden: false, offCards: false, perceived: true };
   assert.equal(SI.mayTeach(ok), true);
@@ -724,7 +724,6 @@ t("fights: ranges narrow, cross, and stay apart for creatures that differ", () =
   add(17, { lo: 17, hi: null }); add(17, { lo: null, hi: 17 }); assert.equal(words(), "AC 17");
   add(20, { lo: 19, hi: 21 }); assert.equal(words(), "AC 17, or 19 to 21 (they differ)"); assert.equal(c.clues.ac.length, 2);
   assert.equal(add(17, { lo: 18, hi: null }), false); assert.equal(said.length, 1, "one that leaves the truth out is thrown away"); assert.equal(words(), "AC 17, or 19 to 21 (they differ)");
-  assert.deepEqual(SI.narrow([{ k: "a", lo: null, hi: 15 }], "a", { lo: 16 }), { list: [], crossed: true, changed: true });
   c.known.defences = "all"; assert.equal(add(17, { lo: 17, hi: 17 }), false, "known already");
 });
 t("fights: the words of every clue", () => {
@@ -755,7 +754,7 @@ t("fights: PF2e's damage card is read safely, and an application finds its one e
   const at = (category, type, o = {}) => SI.iwrMatch({ category, type, adjustment: -5, ...o }, attrs)?.entry.type ?? null;
   assert.equal(at("weakness", "fire"), "fire"); assert.equal(at("resistance", "physical (except silver)"), "physical"); assert.equal(at("immunity", "poison"), "poison");
   assert.equal(at("resistance", "cold", { ignored: true }), null); assert.equal(at("immunity", "poison", { adjustment: 0 }), null, "redirected: nothing was seen"); assert.equal(at("unaffected", "fire"), null); assert.equal(at("reduction", "fire"), null); assert.equal(at("immunity", "same"), null); assert.equal(at("weakness", "acid"), null);
-  assert.deepEqual(SI.iwrLine(S, { key: "weaknesses", entry: { type: "slashing" } }), { sec: "weaknesses", id: "w-slashing" }); assert.deepEqual(SI.iwrLine(S, { key: "immunities", entry: { type: "unconscious" } }), { sec: "resistances", id: "i-unconscious" }); assert.equal(SI.iwrLine(S, { key: "weaknesses", entry: { type: "fire" } }), null);
+  const lineAt = x => { const l = SI.iwrLine(S, x); return [l.sec, l.line.id]; }; assert.deepEqual(lineAt({ key: "weaknesses", entry: { type: "slashing" } }), ["weaknesses", "w-slashing"]); assert.deepEqual(lineAt({ key: "immunities", entry: { type: "unconscious" } }), ["resistances", "i-unconscious"]); assert.equal(SI.iwrLine(S, { key: "weaknesses", entry: { type: "fire" } }), null);
 });
 t("fights: only a hit that surely shows it strikes a lie through", () => {
   const roll = { amount: 8, total: 8, instances: [{ type: "fire", total: 6 }, { type: "slashing", total: 2 }, { type: "cold", total: 0, persistent: true }] };
@@ -795,8 +794,6 @@ t("fights: what was seen on the card: partly, marked, replaced by the truth, cle
   assert.equal(SI.seeLine(c, "abilities", "a-hydra-regeneration"), true); assert.equal(SI.seeLine(c, "abilities", "a-hydra-regeneration"), false); assert.equal(SI.bySight(c, "abilities", "a-hydra-regeneration"), true);
   recordSeen(c, S); assert.equal(c.seen.abilities.length, 1); assert.equal(c.total.abilities, 2); assert.equal(partyState(c, "abilities", 2), "partial"); assert.equal(c.identified, false);
   const [row] = rowsFor({ k: c }, false, SECTION_KEYS); assert.equal(row.name, "Unknown creature"); assert.equal(row.partial, 3); assert.equal(row.known, 0);
-  /* beside a lie that left it out */
-  c.lies.abilities = { lines: [], by: "Bo", wrong: false }; assert.deepEqual(sectionView(c, sec("abilities")).more.map(l => l.id), ["a-hydra-regeneration"]);
   c.known.attacks = "all"; assert.deepEqual(SI.seenBits(c, "attacks"), []); assert.equal(SI.seeAttack(c, "k-fangs", { name: "Fangs" }), false);
   SI.addClue(c, "ac", 23, { lo: 20, hi: null }); SI.addClue(c, "reflex", 12, { lo: 8, hi: null }); SI.addClue(c, "will", 10, { lo: 8, hi: 12 }); SI.addClue(c, "hp", 90, { lo: 24, hi: null });
   assert.deepEqual(SI.seenBits(c, "defences").map(b => b.text), ["AC 20 or more", "Ref +8 or more; Will +8 to +12", "HP more than 23"]);
@@ -826,7 +823,7 @@ function fight({ hp = 20, started = true, hidden = false } = {}) {
   game.pf2e.settings = { iwr: true, metagame: { results: true } };
   resetSettings({}); written.length = 0;
   let n = 0;
-  const post = async (pf2e, o = {}) => { const m = { id: `M${++n}`, whisper: [], blind: false, speaker: { scene: "S1", token: "T1" }, content: "", rolls: [], flags: { pf2e }, ...o }; game.messages.contents.push(m); await WA.learnFrom(WA.readCard(m)); return m; };
+  const post = async (pf2e, o = {}) => { const m = { id: `M${++n}`, author: { isGM: true }, whisper: [], blind: false, speaker: { scene: "S1", token: "T1" }, content: "", rolls: [], flags: { pf2e }, ...o }; game.messages.contents.push(m); await WA.learnFrom(WA.readCard(m)); return m; };
   const blow = (amount, apps, o = {}) => { const h = g.system.attributes.hp, was = h.value; h.value = Math.max(0, was - amount); return post({ context: { type: "damage-taken", options: [] }, origin: { type: "weapon", uuid: "Actor.pc.Item.w" }, appliedDamage: { uuid: g.uuid, isHealing: false, updates: [{ path: "system.attributes.hp.value", value: was - h.value }] } }, { content: dmgCard(amount, apps), ...o }); };
   return { g, token, combat, post, blow, card: () => cards()[KEY] };
 }
@@ -848,7 +845,7 @@ t("fights, the hooks: an attack against it, its Strike, its reaction, its save",
 t("fights, the hooks: blows teach its weakness and its hit points; a spent one gives no more", async () => {
   const f = fight();
   await f.blow(12, [{ category: "weakness", type: "fire", adjustment: 5 }]);
-  assert.deepEqual(f.card().known.weaknesses, ["w-fire"]); assert.equal(SI.clueWords("hp", f.card().clues.hp), "HP more than 12");
+  assert.equal(f.card().known.weaknesses, undefined); assert.deepEqual(SI.seenBits(f.card(), "weaknesses").map(b => b.text), ["Weakness: fire 5"]); assert.equal(SI.clueWords("hp", f.card().clues.hp), "HP more than 12");
   await f.blow(9); assert.equal(SI.clueWords("hp", f.card().clues.hp), "HP 13 to 21"); assert.deepEqual(f.combat.flags["angel-recall-knowledge"].hp.T1, { dealt: 21, last: 9, clean: false });
   const g = fight({ hp: 15 }); await g.blow(5); assert.equal(g.card(), undefined, "not at full HP when first hurt"); assert.equal(g.combat.flags["angel-recall-knowledge"].hp.T1.clean, false);
 });
@@ -858,7 +855,7 @@ t("fights, the hooks: hidden, whispered, out of a fight, kept off, unseen or swi
   const off = fight(); off.g.flags["angel-recall-knowledge"].none = true; await no(off); delete off.g.flags["angel-recall-knowledge"].none;
   STUB.setSetting("angel-recall-knowledge.fights", false); await no(fight()); STUB.setSetting("angel-recall-knowledge.fights", true);
   const dark = fight(); game.pf2e.settings.metagame.results = false; await no(dark);
-  const f = fight(), get = game.modules.get; f.token.parent.tokens = [{ id: "PC", actor: { type: "character", hasPlayerOwner: true } }];
+  const f = fight(), get = game.modules.get; globalThis.canvas = { scene: f.token.parent }; f.token.parent.tokens = [{ id: "PC", actor: { type: "character", hasPlayerOwner: true } }];
   try {
     let state = "undetected"; game.modules.get = id => (id === "pf2e-visioner" ? { active: true, api: { getVisibility: () => state } } : {});
     await no(f); state = "observed"; await f.post(...attackOn(15)); assert.ok(f.card());
@@ -870,12 +867,208 @@ t("fights, the hooks: hidden, whispered, out of a fight, kept off, unseen or swi
     /* a save in Toolbelt's Target Helper, with no card of its own; a private one says nothing */
     const save = { statistic: "reflex", value: 19, die: 12, private: false, modifiers: [{ slug: "base", modifier: 7, excluded: false }] };
     const th = { targets: ["Scene.S1.Token.T1"], saveVariants: { null: { saves: { T1: save } } } }, msg = { whisper: [], blind: false, flags: { "pf2e-toolbelt": { targetHelper: th } } };
-    assert.equal(WA.readTargetSaves(msg, th).length, 1); save.private = true; assert.equal(WA.readTargetSaves(msg, th).length, 0);
-  } finally { game.modules.get = get; }
+    const gm = { isGM: true };
+    assert.equal(WA.readTargetSaves(msg, th, gm).length, 1); assert.equal(WA.readTargetSaves(msg, th, { isGM: false }).length, 0, "D4: written there by a player"); save.private = true; assert.equal(WA.readTargetSaves(msg, th, gm).length, 0);
+  } finally { game.modules.get = get; globalThis.canvas = null; }
 });
 t("fights: old cards get the new fields; Hide clears what was seen", async () => {
   const all = { k: { v: 2, known: {}, lies: {}, chars: {}, total: {}, seen: {}, head: "" } }; assert.equal(migrateCards(all), true); assert.equal(all.k.v, 3); assert.deepEqual([all.k.sight, all.k.clues], [{}, {}]);
   const f = fight(); await f.post(...attackOn(15)); await handleEdit({ op: "hide", kind: KEY, sec: "defences", targetUuid: f.g.uuid }); assert.deepEqual(f.card().clues, {});
+});
+
+/* ---- 0.4.0, review round 1 (docs/changes/0.4.0.md names each id) ---- */
+const lied = (k, lines) => { const c = newCard({}); c.identified = true; c.lies[k] = { lines, by: "Bo", wrong: false }; return c; };
+const CF = (c, k, f = facts, s = S) => applyAttempt(c, s, f, { key: "ash", name: "Ash", sec: k, degree: D.CF, now: 0, rng: () => 0 });
+const drawing = (s = S, actor = {}) => { const d = Object.create(CARD.CardApp.prototype); return Object.assign(d, { kind: "k", actor, picked: null, sections: s, facts, asPlayer: true }); };
+t("fights, D1: seen in a fight never reads Known, and a critical failure there still does", () => {
+  const c = newCard({}); SI.seeLine(c, "reactions", "re-reactive-strike");
+  assert.equal(sectionView(c, sec("reactions")).state, "partial"); assert.equal(partyState(c, "reactions", 1), "partial"); assert.equal(partyState(c, "reactions", 1, sec("reactions").lines), "partial");
+  recordSeen(c, S); assert.equal(rowsFor({ k: c }, false, SECTION_KEYS)[0].known, 0);
+  assert.match(drawing().playerSection(c, sec("reactions")), /Partly seen.*rk-smudge/s);
+  /* a line rolled beside one seen: partly known; both rolled: known */
+  const d = newCard({}); SI.seeLine(d, "abilities", "a-head-regrowth"); SI.knowLine(d, "abilities", "a-hydra-regeneration"); assert.match(drawing().playerSection(d, sec("abilities")), />Partly known</);
+  delete d.sight.lines.abilities; assert.equal(sectionView(d, sec("abilities")).state, "all");
+  /* a success and a critical failure (nothing false to say) both end in Known with no eye */
+  const ok = applyAttempt(c, S, facts, { key: "ash", name: "Ash", sec: "reactions", degree: D.S, now: 0 }).card; c.identified = true;
+  const cf = CF(c, "reactions"); assert.equal(cf.outcome.truthful, true); assert.equal(drawing().playerSection(cf.card, sec("reactions")), drawing().playerSection(ok, sec("reactions")));
+});
+t("fights, D2: a weakness, resistance or immunity is seen as its type and what the damage showed", () => {
+  const res = (value, label = "all damage 5 (except force; double vs. non-magical)") => ({ id: "r-all-damage", text: `Resistance: ${label}`, data: { type: "all-damage", typeLabel: "all damage", value, label } });
+  const c = newCard({}), see = (n, through, l = res(5)) => SI.seeIwr(c, "resistances", l, -n, through), said = () => SI.seenBits(c, "resistances").map(b => b.text).join("; ");
+  see(3, false); assert.equal(said(), "Resistance: all damage, at least 3"); assert.equal(see(2, true), false); assert.equal(said(), "Resistance: all damage, at least 3");
+  see(5, false); assert.equal(said(), "Resistance: all damage, at least 5", "all of it was taken: maybe more"); see(5, true); assert.equal(said(), "Resistance: all damage 5"); assert.equal(see(2, true), false); assert.equal(see(5, false), false);
+  const d = newCard({}); SI.seeIwr(d, "resistances", res(5), -10, true); assert.equal(SI.seenBits(d, "resistances")[0].text, "Resistance: all damage", "doubled: never a wrong number");
+  /* a creature of the same kind with a higher one: the bigger reduction is what they have seen */
+  see(6, true, res(8)); assert.equal(said(), "Resistance: all damage, at least 6"); see(5, true); assert.equal(said(), "Resistance: all damage, at least 6");
+  SI.seeIwr(c, "resistances", { id: "i-poison", data: { type: "poison", typeLabel: "poison", label: "poison (except x)" } }, -9, false); assert.match(said(), /; Immune to poison$/);
+  SI.seeIwr(c, "weaknesses", { id: "w-physical", data: { type: "physical", typeLabel: "physical", value: 5, label: "physical 5 (except silver)" } }, 5, true); assert.deepEqual(SI.seenBits(c, "weaknesses").map(b => b.text), ["Weakness: physical 5"]);
+  assert.ok(!/except|double|silver|force/.test(JSON.stringify(c)), "nothing of the way round it is kept"); assert.deepEqual(c.known, {});
+  assert.equal(SI.iwrMatch({ category: "resistance", type: "fire", adjustment: -5, redirect: "cold" }, { resistances: [{ type: "fire", applicationLabel: "fire" }] }), null, "A7");
+  c.known.weaknesses = "all"; assert.equal(SI.seeIwr(c, "weaknesses", { id: "w-physical", data: {} }, 5, true), false);
+  SI.clearSight(c, "resistances"); assert.equal(said(), "");
+});
+t("fights, D2: PF2e's card, a resistance taken whole, then in part, then redirected", async () => {
+  const e = (type, value) => ({ type, value, label: `${type} ${value} (except silver)`, applicationLabel: `${type} (except silver)`, typeLabel: type }), app = (type, adjustment, o = {}) => ({ category: "resistance", type: `${type} (except silver)`, adjustment, ignored: false, ...o });
+  const f = fight({ hp: 20 }); f.g.attributes.resistances = [e("physical", 5), e("cold", 5)]; const said = () => SI.seenBits(f.card() ?? newCard({}), "resistances").map(b => b.text).join("; ");
+  await f.post({ context: { type: "damage-taken" } }, { content: dmgCard(0, [app("physical", -4)]).replace("takes 0 damage", "takes no damage") }); assert.equal(said(), "Resistance: physical, at least 4");
+  await f.blow(3, [app("cold", -5), { category: "immunity", type: "poison", adjustment: 0, redirect: "fire" }]); assert.equal(said(), "Resistance: physical, at least 4", "a redirect on the card");
+  await f.blow(3, [app("physical", -5)]); assert.equal(said(), "Resistance: physical 5"); assert.ok(!JSON.stringify(f.card()).includes("silver"));
+});
+t("fights, D2: a lie told after it keeps to what they saw, with no eye", () => {
+  const c = newCard({}); c.identified = true; SI.seeIwr(c, "weaknesses", sec("weaknesses").lines[0], 5, true);
+  const { card } = CF(c, "weaknesses"), html = drawing().playerSection(card, sec("weaknesses"));
+  assert.match(html, />Known</); assert.match(html, /Weakness: slashing 5/); assert.match(html, /Weakness: fire 5/); assert.ok(!html.includes("rk-eye")); assert.equal(NOW.settleFightLies(card), false);
+  card.lies.weaknesses.wrong = true; assert.match(drawing().playerSection(card, sec("weaknesses")), /Partly seen.*Weakness: slashing 5.*Turned out wrong:<\/b> <s>Weakness: fire 5/s);
+  /* a type seen in the other section is never lied about */
+  const d = newCard({}); d.identified = true; SI.seeIwr(d, "resistances", sec("resistances").lines[0], -5, true); assert.ok(!CF(d, "weaknesses").card.lies.weaknesses.lines.some(l => l.type === "fire"));
+  /* nor does a critical success spend its extra line on it while there is another */
+  const b = newCard({}); SI.seeIwr(b, "weaknesses", sec("weaknesses").lines[0], 5, true); assert.equal(bonusLine(b, S, "lore").sec, "abilities"); for (const k of SECTION_KEYS) if (k !== "weaknesses") b.known[k] = "all"; assert.deepEqual(bonusLine(b, S, "lore"), { sec: "weaknesses", id: "w-slashing" });
+  /* and seeing it later crosses out a lie there */
+  const e = lied("weaknesses", [{ text: "Weakness: fire 5", type: "fire" }]); SI.seeIwr(e, "resistances", sec("resistances").lines[0], -5, false); assert.deepEqual(settleLies(e, 0, S), ["weaknesses"]);
+});
+t("fights, A1: a lie that left something out is crossed out when the fight shows it", () => {
+  const spells = [{ name: "Arcane Innate Spells", item: "e1", dc: 20, attack: 12, ranks: [{ label: "1st", spells: ["Fear (×3)", "Heal"] }] }, { name: "Rituals", item: "rituals", dc: 18, attack: null, ranks: [{ label: "2nd", spells: ["Consecrate"] }] }];
+  const f = { ...facts, spells }, s = buildSections(f), sp = s.find(x => x.key === "spells"), id = sp.lines[0].id;
+  const blank = newCard({}); blank.identified = true;
+  let c = CF(blank, "abilities").card; assert.equal(NOW.settleFightLies(c), false); SI.seeLine(c, "abilities", "a-head-regrowth"); assert.equal(NOW.settleFightLies(c), true);
+  assert.match(drawing().playerSection(c, sec("abilities")), /Partly seen.*Head Regrowth.*rk-eye.*<s>Nothing notable<\/s>/s);
+  c = CF(blank, "spells", f, s).card; SI.seeSpell(c, id, "Fear"); assert.equal(NOW.settleFightLies(c), true);
+  /* told after Fear was seen: the lie says Fear is all it has, reads like a true line, and stands until another spell is cast */
+  const b = newCard({}); b.identified = true; SI.seeSpell(b, id, "Fear"); c = CF(b, "spells", f, s).card;
+  const html = drawing(s).playerSection(c, sp); assert.match(html, />Known<.*Arcane Innate Spells DC 18 attack \+10; 1st: Fear \(×3\)</s); assert.ok(!/rk-eye|Heal|Cast/.test(html));
+  assert.equal(NOW.settleFightLies(c), false); SI.seeSpell(c, id, "Heal"); assert.equal(NOW.settleFightLies(c), true);
+  /* something seen before on another of its kind, which this one hasn't, is no reason to catch it */
+  const v = newCard({}); v.identified = true; SI.seeLine(v, "abilities", "a-web"); SI.seeAttack(v, "k-bow", { name: "Bow", ranged: true }); for (const k of ["abilities", "attacks"]) assert.equal(NOW.settleFightLies(CF(v, k).card, null, S), false, k);
+  /* a weakness it doesn't list; a resistance bigger than it says */
+  c = lied("weaknesses", [{ text: "Weakness: cold 5", type: "cold" }]); SI.seeIwr(c, "weaknesses", sec("weaknesses").lines[0], 5, true); assert.equal(NOW.settleFightLies(c), true);
+  const all = { id: "r-all-damage", data: { type: "all-damage", typeLabel: "all damage", value: 10 } };
+  c = lied("resistances", [{ text: "Resistance: all damage 7", type: "all-damage" }]); SI.seeIwr(c, "resistances", all, -7, false); assert.equal(NOW.settleFightLies(c), false); SI.seeIwr(c, "resistances", all, -8, false); assert.equal(NOW.settleFightLies(c), true);
+});
+t("fights, A2: a type that landed with nothing to it is never lied about", () => {
+  const f = { ...facts, resistances: [], weaknesses: [], immunities: [] }, s = buildSections(f), c = newCard({}); c.identified = true;
+  assert.equal(CF(c, "weaknesses", f, s).card.lies.weaknesses.lines[0].type, "fire");
+  const hit = SI.dealtTypes({ amount: 9, total: 9, instances: [{ type: "fire", total: 9 }] });
+  assert.equal(SI.notePlain(c, hit), true); assert.equal(SI.notePlain(c, hit), false); assert.equal(CF(c, "weaknesses", f, s).card.lies.weaknesses.lines[0].type, "cold"); assert.equal(CF(c, "resistances", f, s).card.lies.resistances.lines[0].type, "cold");
+  SI.notePlain(c, { types: new Set(["cold"]), weak: true, resist: false }); assert.equal(CF(c, "weaknesses", f, s).card.lies.weaknesses.lines[0].type, "electricity"); assert.equal(CF(c, "resistances", f, s).card.lies.resistances.lines[0].type, "cold");
+  /* a resistance turned round is held to it too: fire was seen to do no more */
+  const g = newCard({}); g.identified = true; SI.notePlain(g, { types: new Set(["fire"]), weak: true, resist: false }); assert.notEqual(CF(g, "weaknesses").card.lies.weaknesses.lines[0].type, "fire");
+  assert.equal(partyState(c, "weaknesses", 0), "hidden", "it shows nothing"); SI.clearSight(c, "weaknesses"); assert.equal(c.sight.plain.weak, undefined); assert.ok(c.sight.plain.resist.includes("fire"));
+});
+t("fights, A3: a Strike's own type that the lie gives otherwise crosses it out", () => {
+  const blank = newCard({}); blank.identified = true;
+  const c = CF(blank, "attacks").card, [l] = c.lies.attacks.lines; assert.deepEqual([l.line, l.types], ["k-fangs", ["slashing"]]);
+  SI.seeAttack(c, "k-fangs", { name: "Fangs" }); assert.equal(NOW.settleFightLies(c, null, S), false);
+  SI.seeAttack(c, "k-fangs", { name: "Fangs" }, [{ type: "cold" }]); assert.equal(NOW.settleFightLies(c, null, S), false, "not a type of its own: a rune's or a spell's");
+  SI.seeAttack(c, "k-fangs", { name: "Fangs" }, [{ type: "piercing" }]); assert.equal(NOW.settleFightLies(c, null, S), true);
+  /* a lie from before 0.4.0 doesn't say which attack a line is about */
+  const old = lied("attacks", [{ text: "Melee Fangs +14, 2d6+7 slashing" }]); SI.seeAttack(old, "k-fangs", { name: "Fangs" }, [{ type: "piercing" }]); assert.equal(NOW.settleFightLies(old, null, S), false);
+});
+t("fights, A4: a number every variant rules out is caught", () => {
+  const c = lied("defences", [{ text: "AC 14; Fort +9, Ref +5, Will +7" }]); c.clues = { ac: [{ k: "a", lo: 17, hi: 17 }, { k: "b", lo: 14, hi: 21 }] }; assert.equal(NOW.settleFightLies(c), false);
+  c.clues.ac[1].lo = 19; assert.equal(NOW.settleFightLies(c), true);
+});
+t("fights, A5: the roll behind a damage card is the nearest public one, and only when nothing else explains it", async () => {
+  const roll = (type, total, o = {}) => ({ open: true, total, instances: [{ type, total }], bypass: false, ...o }), base = { amount: 9, applications: [] }, types = (...r) => { const h = SI.provenHit(base, r); return h && [...h.types][0]; };
+  assert.equal(types(roll("fire", 9), roll("cold", 4)), "fire"); assert.equal(types(roll("cold", 4), roll("fire", 9)), "fire"); assert.equal(types(roll("fire", 9), roll("fire", 18)), "fire");
+  assert.equal(types(roll("fire", 9), roll("cold", 9)), undefined ?? null); assert.equal(types(roll("fire", 9, { open: false })), null); assert.equal(types(roll("fire", 9, { open: false }), roll("cold", 9)), null); assert.equal(types(), null);
+  assert.equal(SI.provenHit(base, [roll("fire", 9), roll("fire", 9, { bypass: true })]).resist, false);
+  /* through the chat: a roll after the card isn't behind it, and a blind one proves nothing */
+  const say = async o => { const f = fight(); await f.post({ context: { type: "damage-roll", messageMode: "public" }, origin: { type: "weapon", uuid: "Actor.pc.Item.w" } }, { rolls: [{ total: 9, instances: [{ type: "cold", total: 9 }] }], ...o }); await f.blow(9); return f.card().sight.plain?.weak; };
+  assert.ok((await say({})).includes("cold")); assert.equal(await say({ blind: true }), undefined);
+  const f = fight(), m = await f.blow(9); game.messages.contents.push({ id: "later", whisper: [], blind: false, flags: { pf2e: { context: { type: "damage-roll" }, origin: { uuid: "Actor.pc.Item.w" } } }, rolls: [{ total: 9, instances: [{ type: "cold", total: 9 }] }] });
+  f.g.system.attributes.hp.value = 11; assert.equal(WA.readCard(m)[0].hit, null);
+});
+t("fights, A8 and B1: a deleted fight costs nothing; a burst is one write, and nothing new is none", async () => {
+  const f = fight(); f.combat.update = async () => { throw new Error("gone"); }; const warn = console.warn; console.warn = () => {};
+  try { await f.blow(6, [{ category: "weakness", type: "fire", adjustment: 5 }]); } finally { console.warn = warn; }
+  assert.deepEqual(SI.seenBits(f.card(), "weaknesses").map(b => b.text), ["Weakness: fire 5"]); assert.equal(SI.clueWords("hp", f.card().clues.hp), "HP more than 6");
+  const g = fight(); let flags = 0; const up = g.combat.update; g.combat.update = async function (u) { flags++; await up.call(this, u); };
+  await Promise.all([g.post(...attackOn(15)), g.blow(3), g.blow(4), g.post(...attackOn(14))]);
+  assert.equal(written.length, 1); assert.equal(flags, 1); assert.deepEqual(g.combat.flags["angel-recall-knowledge"].hp.T1, { dealt: 7, last: 4, clean: true }); assert.equal(SI.clueWords("hp", g.card().clues.hp), "HP more than 7"); assert.equal(SI.clueWords("ac", g.card().clues.ac), "AC 17");
+  await g.post(...attackOn(20)); assert.equal(written.length, 1, "nothing new: no write");
+});
+t("fights, A10: the GM's view says whose number each range is", () => {
+  const list = [{ k: SI.clueKey("ac", 23), lo: 20, hi: 24 }, { k: SI.clueKey("ac", 27), lo: 26, hi: null }];
+  assert.equal(SI.clueWords("ac", list, SI.clueKey("ac", 23)), "AC 20 to 24 (this one), or 26 or more (another of this kind)");
+  const c = newCard({}); c.clues = { ac: [list[1]], hp: [{ k: SI.clueKey("hp", 90), lo: 24, hi: null }], will: [{ k: SI.clueKey("will", 10), lo: 8, hi: 12 }] };
+  const d = drawing(); d.asPlayer = false; const gm = d.gmSection(c, sec("defences")); assert.match(gm, /AC 26 or more \(another of this kind\)/); assert.match(gm, /HP more than 23 \(this one\)/); assert.match(gm, /Will \+8 to \+12 \(this one\)/);
+  assert.ok(!/this one|another of/.test(drawing().playerSection(c, sec("defences"))));
+});
+t("fights, B1: only a window whose card changed draws again, never over an open list, and a burst once", async () => {
+  const wait = ms => new Promise(r => { setTimeout(r, ms); }), app = drawing(); let drew = 0, open = true, pressed = false;
+  Object.assign(app, { rendered: true, element: { querySelector: q => (q === "button:active" ? (pressed ? {} : null) : { matches: () => open }) }, render() { drew++; this.drawn = this.cardSig(); } });
+  resetSettings({ k: { v: 3 } }); app.drawn = app.cardSig(); open = false;
+  app.redrawSoon(); await wait(300); assert.equal(drew, 0, "another card changed");
+  resetSettings({ k: { v: 3, identified: true } }); for (let i = 0; i < 5; i++) app.redrawSoon(); assert.equal(drew, 0); await wait(300); assert.equal(drew, 1);
+  open = true; app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 1, "the character list is open"); open = false; pressed = true; await wait(300); assert.equal(drew, 1, "a button is held"); pressed = false; await wait(300); assert.equal(drew, 2);
+  for (let i = 0; i < 5; i++) app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 3);
+  app.element.querySelector = q => (q === "button:active" ? null : { matches() { throw new Error("no :open"); } }); app.picking = true; assert.equal(app.inHand(), true); app.picking = false; assert.equal(app.inHand(), false);
+  app.rendered = false; app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 3, "closed meanwhile");
+  /* the list: only when a row changed */
+  const L = await import("../../scripts/list.mjs"); globalThis.document ??= { querySelector: () => null }; globalThis.window ??= { innerWidth: 1600, innerHeight: 1000 }; foundry.applications.instances ??= new Map(); foundry.applications.api.ApplicationV2.prototype.position = { height: 1 }; resetSettings({ k: { ...newCard({ name: "Wolf" }), identified: true } });
+  const l = L.openList(); let rows = 0; Object.assign(l, { rendered: true, render() { rows++; this._renderHTML(); } }); l.render();
+  L.refreshList(); assert.equal(rows, 1); resetSettings({ k: { ...newCard({ name: "Wolf" }), identified: true, known: { lore: "all" } } }); L.refreshList(); assert.equal(rows, 2);
+});
+t("fights, B3 and D3: a hidden creature teaches; on another scene Visioner isn't asked", async () => {
+  const f = fight(), get = game.modules.get; let state = "hidden", asked = 0; f.token.parent.tokens = [{ id: "PC", actor: { type: "character", hasPlayerOwner: true } }];
+  game.modules.get = id => (id === "pf2e-visioner" ? { active: true, api: { getVisibility: () => { asked++; return state; } } } : {});
+  try {
+    globalThis.canvas = { scene: { id: "S2" } }; await f.post(...attackOn(15)); assert.equal(asked, 0); assert.equal(f.card(), undefined);
+    globalThis.canvas = { scene: { id: "S1" } }; state = "unnoticed"; await f.post(...attackOn(15)); assert.equal(f.card(), undefined);
+    state = "hidden"; await f.post(...attackOn(15)); assert.ok(f.card());
+  } finally { game.modules.get = get; globalThis.canvas = null; }
+});
+t("fights, D4: a player's own card teaches only by a check their character made", async () => {
+  const player = { id: "u2", isGM: false }, own = f => ({ uuid: `${f.g.uuid}.Item.a1`, type: "action", actor: f.g.uuid });
+  const f = fight(); await f.blow(5, null, { author: player }); await f.post({ origin: own(f) }, { author: player });
+  await f.post({ context: { type: "saving-throw" }, modifierName: "reflex", modifiers: [{ slug: "base", modifier: 7, enabled: true }] }, { rolls: [{ total: 19, dice: [{ total: 12 }] }], author: player });
+  await f.post({ context: { type: "attack-roll" }, origin: { uuid: `${f.g.uuid}.Item.m1`, type: "melee" } }, { rolls: [{ total: 9 }], author: player }); assert.equal(f.card(), undefined);
+  const [a, b] = attackOn(15), pc = fakeActor({ id: "pc", name: "Ash", type: "character", testUserPermission: u => u === player }); actors.set("pc", pc);
+  try {
+    await f.post(a, { ...b, speaker: { actor: "nobody" }, author: player }); await f.post(a, { ...b, speaker: { actor: "pc" }, author: { id: "u3", isGM: false } }); await f.post(a, { ...b, author: null }); assert.equal(f.card(), undefined);
+    await f.post(a, { ...b, speaker: { actor: "pc" }, author: player }); assert.ok(f.card());
+  } finally { actors.delete("pc"); }
+});
+t("fights, B4 and B13: with its sheet gone the card still shows what was seen, and says what the eye means", () => {
+  const c = newCard({ name: "Hydra" }); SI.knowLine(c, "defences", "hp"); SI.addClue(c, "ac", 23, { lo: 20, hi: 24 }); recordSeen(c, S);
+  const kept = seenSections(c, S.map(s => ({ ...s, lines: [] }))), d = drawing(kept, null); d.facts = { name: "Hydra", head: "" };
+  const html = d.playerSection(c, kept.find(s => s.key === "defences")); assert.match(html, /HP 90/); assert.match(html, /AC 20 to 24/); assert.match(html, /Partly known/);
+  assert.match(d.cardHTML(c), /<\/section><\/div><p class="rk-note rk-seen-note"><i[^>]*><\/i> Seen in a fight<\/p>$/);
+  assert.ok(!drawing().cardHTML(newCard({})).includes("rk-seen-note"));
+  /* a lie with the sheet gone still has its true lines */
+  const e = newCard({}); e.identified = true; SI.seeIwr(e, "weaknesses", sec("weaknesses").lines[0], 5, true); const l = CF(e, "weaknesses").card; recordSeen(l, S);
+  assert.match(drawing(seenSections(l, S.map(s => ({ ...s, lines: [] }))), null).playerSection(l, seenSections(l, S).find(s => s.key === "weaknesses")), /slashing 5.*fire 5/s);
+});
+t("fights, B8: the kept words leave out what PF2e's chat card hides from players, and keep an action's DC", () => {
+  assert.equal(plain('<p>Seen.</p><span data-visibility="gm">Secret</span><div class="x" data-visibility="owner">Owner</div>'), "Seen.");
+  assert.equal(FA.openActDCs("a [[/act escape dc=20]]{Escape} b [[/act trip dc=9 show-dc=gm]] [[/r 1d6]]"), "a [[/act escape dc=20 show-dc=all]]{Escape} b [[/act trip dc=9 show-dc=gm]] [[/r 1d6]]");
+});
+t("fights, B10: an elite creature's texts are read only when the card holds an ability", async () => {
+  const f = fight(), te = foundry.applications.ux.TextEditor.implementation, was = te.enrichHTML; let n = 0; te.enrichHTML = async h => { n++; return h.replace("It scuttles", "It scuttles, DC 22"); }; f.g.isElite = true;
+  try {
+    await f.post(...attackOn(15)); await f.blow(3); assert.equal(n, 0);
+    await f.post({ origin: { uuid: `${f.g.uuid}.Item.a1`, type: "action" } }); assert.match(f.card().seen.reactions[0].desc, /DC 22/);
+    await f.blow(3); assert.match(f.card().seen.reactions[0].desc, /DC 22/, "a later blow keeps the words");
+    /* the GM shows the reactions while a blow is being read */
+    for (let i = 0; i < 12; i++) { const h = fight(); h.g.isElite = true; const b = (async () => { for (let k = 0; k < i; k++) await null; await h.blow(3); })(); await Promise.all([handleEdit({ op: "show", kind: KEY, sec: "reactions", targetUuid: h.g.uuid }), b]); assert.match(h.card().seen.reactions[0].desc, /DC 22/); assert.ok(h.card().clues.hp); }
+  } finally { te.enrichHTML = was; }
+});
+t("fights, B11: a creature a player owns is never anonymous", async () => {
+  const f = fight(), get = game.modules.get; game.modules.get = id => (id === "pf2e-toolbelt" ? { active: true } : {}); STUB.setSetting("pf2e-toolbelt.anonymous.action", true); f.g.hasPlayerOwner = true;
+  try { await f.post({ origin: { uuid: `${f.g.uuid}.Item.a1`, type: "action" } }); assert.deepEqual(f.card().known.reactions, ["re-scuttle"]); } finally { game.modules.get = get; }
+});
+t("fights, F1: after Forget or Hide a creature already hurt gives no more HP clues in that fight", async () => {
+  for (const edit of [{ op: "forget" }, { op: "hide", sec: "defences" }]) {
+    const f = fight(); await f.blow(9); assert.ok(f.card().clues.hp); await handleEdit({ kind: KEY, targetUuid: f.g.uuid, ...edit });
+    assert.equal(f.combat.flags["angel-recall-knowledge"].hp.T1.clean, false); await f.blow(2); assert.equal(f.card()?.clues.hp, undefined, edit.op);
+  }
+  const f = fight(); await f.blow(9); await handleEdit({ kind: KEY, targetUuid: f.g.uuid, op: "hide", sec: "attacks" }); assert.equal(f.combat.flags["angel-recall-knowledge"].hp.T1.clean, true);
+  await handleEdit({ kind: "another", op: "forget" }); assert.equal(f.combat.flags["angel-recall-knowledge"].hp.T1.clean, true);
+});
+t("fights, F2: the page check looks at the message mode, the target token and the origin", async () => {
+  const { chatShapes } = await import("../../scripts/shapes.mjs"), one = pf2e => { game.messages = { contents: [{ content: "", rolls: [{ instances: [] }], flags: { pf2e } }] }; return chatShapes().odd; };
+  assert.deepEqual(one({ context: { type: "damage-roll", messageMode: "public", target: { token: "Scene.S1.Token.T1" } }, origin: { uuid: "Actor.a.Item.b" } }), []);
+  assert.equal(one({ context: { type: "damage-roll", messageMode: "roll", target: { token: "T1" } }, origin: {} }).length, 3);
 });
 
 for (const [name, f] of tests) {

@@ -41,6 +41,7 @@ class ListApp extends foundry.applications.api.ApplicationV2 {
   _renderHTML() {
     const gm = game.user.isGM;
     const rows = shownRows();
+    this.drawn = JSON.stringify(rows);
     if (!rows.length) return `<p class="rk-empty">Nothing learned yet.</p>`;
     return rows.map(r => {
       const sub = `${r.known} of ${SECTIONS.length} sections known${r.partial ? `, ${r.partial} in part` : ""}${gm ? `, ${r.tried ? `${r.tried} character${r.tried === 1 ? "" : "s"} tried` : "nobody tried"}` : ""}`;
@@ -63,4 +64,5 @@ class ListApp extends foundry.applications.api.ApplicationV2 {
 }
 
 export function openList() { app ??= new ListApp(); app.render({ force: true }); return app; }
-export function refreshList() { if (app?.rendered) app.render(); }
+/* only when a row changed: in a fight the cards change at most hits, a row far less often (0.4.0) */
+export function refreshList() { if (app?.rendered && app.drawn !== JSON.stringify(shownRows())) app.render(); }

@@ -2,7 +2,7 @@
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey, loreName } from "./ids.mjs";
 import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords, settleFightLies } from "./rules.mjs";
-import { clearSight } from "./sight.mjs";
+import { clearSight, notePlain } from "./sight.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
 
@@ -291,6 +291,7 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
       return { ok: true };
     });
   }
+  if (op === "hide" && sec === "defences" || op === "forget") await spoilHp(kind);
   if (op === "forget") return mutate(async all => (all[kind] ? (delete all[kind], { ok: true }) : { write: false, ok: false, text: "That card was already forgotten." }));
   if (!["unlock", "endRest", "resetTries", "clearLie", "show", "showAll", "hide", "setLore"].includes(op)) return { ok: false, text: "Unknown edit." };
   /* the creature is read once, outside the write queue (RK-18) */
@@ -326,32 +327,78 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   });
 }
 
-/* What a fight has just shown of a creature (0.4.0, watch.mjs), on the active GM's page: `learn(card, sections)` changes the card and answers
- * whether it did, and `hit` says what a blow proves about lies. The same card a try would use, made if there is none; the creature isn't named
- * by it. Nothing learned: nothing is written. */
-export async function learnInFight({ actor, img, learn, hit = null }) {
+/* What a fight has just shown (0.4.0, watch.mjs), on the active GM's page: `list` holds what every chat card waiting in the queue taught, in order,
+ * [{ actor, img, learn, hit }]: `learn(card, sections)` changes the card and answers whether it did, and `hit` says what a blow proves about lies.
+ * One write for them all (every page redraws at each write), and none when nothing changed. The same card a try would use, made if there is none;
+ * the creature isn't named by it. */
+function applyLesson(card, sections, { learn, hit }) {
+  const learned = !!learn?.(card, sections);
+  if (learned) settleLies(card, game.time.worldTime, sections);
+  const caught = settleFightLies(card, hit, sections), plain = notePlain(card, hit);
+  return learned || caught || plain;
+}
+/* a card whose kept words include an ability's needs the creature's texts read too; enriching them (elite and weak) is the dear part */
+const needsWords = card => ["abilities", "reactions"].some(k => card?.known?.[k]?.length);
+const loreLines = card => String(card?.lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean);
+export async function learnInFight(list) {
   if (!isActiveGM()) return;
+  const oops = e => { console.error(`${ID} |`, e); };
+  const trials = new Map(), read = new Map(), work = [];
+  const factsOf = async (actor, words = false) => {
+    const had = read.get(actor);
+    if (had && (had.words || !words)) return had;
+    const f = { words, facts: await readFacts(actor, { enrich: false, words }) };
+    read.set(actor, f);
+    return f;
+  };
   /* most cards teach nothing new: tried on a copy first, so they neither write nor count as the card's first use */
-  let now = cardOf(kindOf(actor, true));
-  const facts = await readFacts(actor, { lore: now?.lore ?? "", enrich: false }), trial = foundry.utils.deepClone(now ?? newCard({}));
-  if (!learn(trial, buildSections(facts)) && !settleFightLies(trial, hit)) return;
-  await settleKind(actor);
-  const kind = kindOf(actor, true);
-  now = cardOf(kind);
-  const pick = now ? await prefer(now, actor) : { take: true };
-  const kept = pick.take ? facts : await readFacts(pick.old, { lore: now?.lore ?? "", enrich: false });
+  for (const x of list) {
+    try {
+      const { facts } = await factsOf(x.actor), kind = kindOf(x.actor, true);
+      if (!trials.has(kind)) trials.set(kind, foundry.utils.deepClone(cardOf(kind) ?? newCard({})));
+      if (applyLesson(trials.get(kind), buildSections(facts), x)) work.push({ ...x, facts, trial: trials.get(kind) });
+    } catch (e) { oops(e); }
+  }
+  if (!work.length) return;
+  for (const actor of new Set(work.map(w => w.actor))) await settleKind(actor);
+  /* the creature each card's kept words come from: the one it is named after, as for a try */
+  const keeper = new Map();
+  for (const w of work) {
+    w.kind = kindOf(w.actor, true);
+    const card = cardOf(w.kind), first = work.find(o => o.kind === w.kind), pick = await prefer(card ?? { ref: refOf(first.actor) }, w.actor);
+    const who = pick.take ? w.actor : pick.old;
+    keeper.set(w.kind, who);
+    await factsOf(who, needsWords(card) || needsWords(w.trial));
+  }
   await mutate(async all => {
-    const card = all[kind] ?? { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) };
-    const lore = String(card.lore ?? "").split(/\n+/).map(x => x.trim()).filter(Boolean);   /* it may have changed while the creature was read */
-    const sections = buildSections({ ...facts, lore });
-    const learned = learn(card, sections);
-    if (learned) settleLies(card, game.time.worldTime, sections);
-    const caught = settleFightLies(card, hit);
-    if (!learned && !caught) return { write: false };
-    recordSeen(card, kept === facts ? sections : buildSections({ ...kept, lore }), headOf(kept));
-    all[kind] = card;
+    const changed = new Set();
+    for (const { actor, img, facts, kind, learn, hit } of work) {
+      try {
+        const card = all[kind] ?? { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) };
+        if (!applyLesson(card, buildSections({ ...facts, lore: loreLines(card) }), { learn, hit })) continue;   /* the Lore may have changed while the creature was read */
+        all[kind] = card;
+        changed.add(kind);
+      } catch (e) { oops(e); }
+    }
+    if (!changed.size) return { write: false };
+    for (const kind of changed) {
+      const { facts } = await factsOf(keeper.get(kind), needsWords(all[kind]));   /* read already, unless a try taught the card an ability meanwhile */
+      recordSeen(all[kind], buildSections({ ...facts, lore: loreLines(all[kind]) }), headOf(facts));
+    }
     return { ok: true };
   });
+}
+/* Forgotten or hidden numbers must not come back with the next blow: every creature of that card already hurt in a running fight gives no more
+ * HP clues in that fight (its count, watch.mjs, is marked unclean). One not hurt yet starts from its full HP, so it still teaches. */
+async function spoilHp(kind) {
+  for (const c of game.combats ?? []) {
+    const hp = c.flags?.[ID]?.hp ?? {}, up = {};
+    for (const x of c.combatants ?? []) {
+      const rec = hp[x.tokenId], actor = x.token?.actor ?? game.scenes?.get(x.sceneId)?.tokens?.get(x.tokenId)?.actor;
+      if (rec?.clean && (!actor || kindOf(actor, true) === kind)) up[`flags.${ID}.hp.${x.tokenId}`] = { ...rec, clean: false };
+    }
+    if (Object.keys(up).length) try { await c.update(up, { render: false }); } catch (e) { console.warn(`${ID} |`, e); }
+  }
 }
 
 /* A creature's world actor deleted: a card that is drawn from it moves to another world actor of the same

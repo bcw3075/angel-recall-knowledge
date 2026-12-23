@@ -14,6 +14,7 @@ const CSS = `
 .${ID}-card .rk-head { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1rem; margin: 0.5rem 1rem 0; padding-bottom: 0.25rem; border-bottom: 2px solid var(--color-pf-primary-lighter); }
 .${ID}-card .rk-head h2 { margin: 0; border: 0; font-size: var(--font-size-28); color: var(--color-text-emphatic); }
 .${ID}-card .rk-wrap > .rk-note { flex: none; margin: 0.5rem 1rem 0; }
+.${ID}-card .rk-wrap > .rk-seen-note { margin-block: 0.25rem 0.5rem; }
 
 .${ID}-card .rk-card { flex: 1 1 0; min-height: 4rem; overflow-y: auto; margin-top: 0.25rem; padding: 0.5rem 0.5rem 0; mask-image: linear-gradient(transparent, black 1rem); scrollbar-gutter: stable; }
 .${ID}-card .rk-sec { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; border-inline-start: 3px solid transparent; border-bottom: 1px solid var(--rk-line); cursor: var(--cursor-pointer); }

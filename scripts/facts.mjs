@@ -10,11 +10,11 @@ export const FALSE_TRAITS = ["amphibious", "aquatic", "mindless", "fire", "cold"
 
 const loc = k => (k ? game.i18n.localize(k) : "");
 const traitLabel = t => loc(CONFIG.PF2E.creatureTraits?.[t] ?? CONFIG.PF2E.npcAttackTraits?.[t] ?? CONFIG.PF2E.actionTraits?.[t]) || t;
-/* text only, with the GM's secret blocks (`<section class="secret">`) left out. Parsed, never inserted
+/* text only, with the GM's secret blocks (`<section class="secret">`) left out, and what PF2e's chat card hides from players (0.4.0). Parsed, never inserted
  * into a live element, so nothing in the HTML (an image, an onerror) loads or runs (RKS-5). */
 export const plain = html => {
   const doc = new DOMParser().parseFromString(String(html ?? ""), "text/html");
-  for (const x of doc.querySelectorAll(".secret")) x.remove();
+  for (const x of doc.querySelectorAll('.secret, [data-visibility="gm"], [data-visibility="owner"], [data-visibility="none"]')) x.remove();
   /* textContent puts nothing between two blocks ("</p><p>" with no space typed reads "reach.Critical Success"): a space at each block's end (0.2.2) */
   for (const x of doc.querySelectorAll("p, li, br, hr, div, h1, h2, h3, h4, h5, h6, tr, td, th, dt, dd")) x.after(" ");
   return (doc.body?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -196,9 +196,13 @@ export function withDCs(html, hidden) {
       /* not twice, when its label or the words after it say it already */
       hidden && !/\bshow-dc=(?!all)/.test(m) && !new RegExp(`\\{[^}]*\\b${dc}\\b`).test(m) && !new RegExp(`^\\s*\\(?DC ${dc}\\b`).test(all.slice(at + m.length)) ? `${m} (DC ${dc})` : m);
 }
+/* On a GM's page PF2e marks an action link's DC as the GM's own when "Show DCs" is off, and `plain` leaves such marks out of the words the card
+ * keeps: said to be for everyone instead, unless its author chose (0.4.0). */
+export const openActDCs = html => String(html ?? "").replace(/\[\[(\/act [^\]]*?\bdc=\d+[^\]]*)\]\]/g, (m, body) => (/\bshow-dc=/.test(body) ? m : `[[${body} show-dc=all]]`));
 async function enrich(html, actor) {
   if (!html) return "";
   html = withDCs(html, !game.user.isGM && !game.pf2e?.settings?.metagame?.dcs);
+  if (game.user.isGM) html = openActDCs(html);
   const TE = foundry.applications.ux.TextEditor.implementation;
   try { return await TE.enrichHTML(html, { rollData: actor.getRollData?.(), secrets: false, relativeTo: actor }); }
   catch (e) { console.warn(`${ID} | enrich failed`, e); return html; }
@@ -272,8 +276,9 @@ const besides = t => {
 };
 
 /* `enrich: false` skips the descriptions' enriching (the GM's page working out a try needs only the line
- * ids, the text and the numbers, RK-18); their plain text (`desc`) is still read. */
-export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = {}) {
+ * ids, the text and the numbers, RK-18); their plain text (`desc`) is still read, unless `words: false` (a fight's cards mostly need the
+ * numbers alone, and an elite or weak creature's texts are always enriched, 0.4.0). */
+export async function readFacts(actor, { lore = "", enrich: doEnrich = true, words = true } = {}) {
   const s = actor.system;
   const own_ = lentBy(actor);
   /* an elite or weak creature's DCs and damage are only adjusted when its text is enriched (traps doc), so its words are always read that way (0.2.2) */
@@ -285,6 +290,7 @@ export async function readFacts(actor, { lore = "", enrich: doEnrich = true } = 
   const items = actor.itemTypes ?? {};
   const actions = items.action ?? [];
   const described = await Promise.all(actions.map(async a => {
+    if (!words) return { a, html: "", desc: "" };
     const raw = a.system.description?.value ?? "";
     const html = doEnrich || adjusted ? await enrich(raw, actor) : "";
     return { a, html: doEnrich ? html : "", desc: cutText(html ? plain(html) : unlink(plain(localized(raw))), 1500) };

@@ -2,13 +2,12 @@
  * every script in plain Node (RK-6). Only what the tests use; each test sets the parts it needs. */
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-/* DOMParser: enough for `plain()`: the GM's secret sections can be removed, the text read */
+/* DOMParser: enough for `plain()`: elements found by a class or an attribute can be removed, the text read */
 class FakeDoc {
   constructor(html) { this.html = html; }
   querySelectorAll(sel) {
-    if (sel !== ".secret") return [];
-    const doc = this;
-    return [...this.html.matchAll(/<section class="secret"[^>]*>[\s\S]*?<\/section>/g)].map(m => ({ remove() { doc.html = doc.html.replace(m[0], ""); } }));
+    const doc = this, wants = sel.split(",").map(s => s.trim()).filter(s => /^[.[]/.test(s)).map(s => (s[0] === "." ? `class="${s.slice(1)}"` : s.slice(1, -1)));
+    return wants.flatMap(w => [...this.html.matchAll(new RegExp(`<(\\w+)[^>]*${w}[^>]*>[\\s\\S]*?</\\1>`, "g"))]).map(m => ({ remove() { doc.html = doc.html.replace(m[0], ""); } }));
   }
   get body() { const doc = this; return { get textContent() { return doc.html.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"); } }; }
 }

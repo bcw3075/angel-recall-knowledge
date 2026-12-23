@@ -1,8 +1,10 @@
 /* Learning from fights, the pure part: what a public chat card teaches the shared card. No Foundry globals,
  * so the unit tests run it in plain Node; watch.mjs reads the cards and calls it.
  * On a card: `sight.lines` ({ section: [line ids] }: whole lines learned by sight, also in `known`),
- * `sight.parts` ({ attacks: { [line id]: { name, ranged, types } }, spells: { [line id]: { spells } } }: lines
- * only partly seen) and `clues` ({ ac, fortitude, reflex, will, hp: [{ k, lo, hi }] }: the numbers as ranges). */
+ * `sight.parts` ({ section: { [line id]: part } }: lines only partly seen; a part is { name, ranged, types } for an attack, { spells } for
+ * spells, { type, label, value } for a weakness, { type, label, n, exact } for a resistance, { type, label, immune } for an immunity),
+ * `sight.plain` ({ weak: [types], resist: [types] }: damage types that landed with no weakness, or with no resistance or immunity: only kept
+ * so that no lie names one) and `clues` ({ ac, fortitude, reflex, will, hp: [{ k, lo, hi }] }: the numbers as ranges). */
 import { sign, textKey } from "./sections.mjs";
 
 /* ---- what the party knows of a line ---- */
@@ -18,8 +20,9 @@ export function knowLine(card, sec, id) {
 /* ---- which cards teach (F-1: only what the table saw) ---- */
 const PRIVATE = ["gm", "blind", "self", "gmroll", "blindroll", "selfroll"];
 export const isPublic = ({ whisper = [], blind = false, mode = null } = {}) => !whisper.length && !blind && !PRIVATE.includes(mode);
-export function mayTeach({ on, message, type, inFight, hidden, offCards, perceived = true }) {
-  return !!on && isPublic(message) && type === "npc" && !!inFight && !hidden && !offCards && perceived !== false;
+/* `trusted`: written by someone who could really have made that card (D4), so a player can't forge one */
+export function mayTeach({ on, message, type, inFight, hidden, offCards, perceived = true, trusted = true }) {
+  return !!on && !!trusted && isPublic(message) && type === "npc" && !!inFight && !hidden && !offCards && perceived !== false;
 }
 
 /* ---- numbers as clues (F-4 to F-7) ---- */
@@ -53,35 +56,35 @@ export function saveBound({ total, nat, mods, own, plain }) {
   return eq - nat === plain ? { lo: eq - 20, hi: eq - 1 } : null;
 }
 export const fits = (b, n) => (b.lo == null || n >= b.lo) && (b.hi == null || n <= b.hi);
-/* Bounds only ever narrow. Bounds that cross mean something was misread: that variant's clue goes. */
+/* Bounds only ever narrow. They can't cross: every bound kept has the variant's own number in it (addClue). */
 export function narrow(list, k, { lo = null, hi = null }) {
   const out = (list ?? []).map(v => ({ ...v })), old = out.find(v => v.k === k), v = old ?? { k, lo: null, hi: null };
   const was = JSON.stringify(v);
   if (!old) out.push(v);
   if (lo != null) v.lo = v.lo == null ? lo : Math.max(v.lo, lo);
   if (hi != null) v.hi = v.hi == null ? hi : Math.min(v.hi, hi);
-  if (v.lo != null && v.hi != null && v.lo > v.hi) return { list: out.filter(x => x !== v), crossed: true, changed: !!old };
-  return { list: out, crossed: false, changed: JSON.stringify(v) !== was };
+  return { list: out, changed: JSON.stringify(v) !== was };
 }
 /* Put one bound on the card; `truth` is the creature's plain number: it keys the variant (F-7), and a bound that
  * leaves it out is thrown away (never used to tidy a range). True when the card changed. */
 export function addClue(card, key, truth, bound, warn = () => {}) {
   if (!bound || !Number.isFinite(truth) || card.known?.defences === "all" || lineKnown(card, "defences", key === "hp" ? "hp" : "ac")) return false;
   if (!fits(bound, truth)) { warn(`a ${key} clue didn't fit the creature and was left out`); return false; }
-  const r = narrow(card.clues?.[key], textKey(`${key}:${truth}`), bound);
-  if (r.crossed) warn(`the ${key} clues crossed and were dropped`);
+  const r = narrow(card.clues?.[key], clueKey(key, truth), bound);
   if (r.changed) (card.clues ??= {})[key] = r.list;
   return r.changed;
 }
 const NAME = { ac: "AC", fortitude: "Fort", reflex: "Ref", will: "Will", hp: "HP" };
-/* "AC 16 to 18", "AC 17", "Will +4 or more", "HP more than 23", "AC 17, or 19 to 21 (they differ)" */
-export function clueWords(key, list) {
+/* "AC 16 to 18", "AC 17", "Will +4 or more", "HP more than 23", "AC 17, or 19 to 21 (they differ)". `own`, for the GM's view: the key of the
+ * number of the creature the card is open for, so each range says whose it is ("AC 17 (this one), or 19 to 21 (another of this kind)") */
+export const clueKey = (key, n) => textKey(`${key}:${n}`);
+export function clueWords(key, list, own = null) {
   const n = x => (SAVES.includes(key) ? sign(x) : String(x));
   const at = v => v.lo ?? v.hi;
   const said = [...(list ?? [])].filter(v => at(v) != null).sort((a, b) => at(a) - at(b)).map(v =>
-    v.lo === v.hi ? n(v.lo) : v.hi == null ? (key === "hp" ? `more than ${v.lo - 1}` : `${n(v.lo)} or more`) : v.lo == null ? `${n(v.hi)} or less` : `${n(v.lo)} to ${n(v.hi)}`);
+    (v.lo === v.hi ? n(v.lo) : v.hi == null ? (key === "hp" ? `more than ${v.lo - 1}` : `${n(v.lo)} or more`) : v.lo == null ? `${n(v.hi)} or less` : `${n(v.lo)} to ${n(v.hi)}`) + (own === null ? "" : v.k === own ? " (this one)" : " (another of this kind)"));
   const words = [...new Set(said)];
-  return words.length ? `${NAME[key]} ${words.join(", or ")}${words.length > 1 ? " (they differ)" : ""}` : "";
+  return words.length ? `${NAME[key]} ${words.join(", or ")}${words.length > 1 && own === null ? " (they differ)" : ""}` : "";
 }
 
 /* ---- hit points (F-6) ---- */
@@ -119,22 +122,22 @@ export function statedNumbers(content) {
 const LISTS = { weakness: "weaknesses", resistance: "resistances", immunity: "immunities" };
 /* Which of the creature's own entries an application names (F-3). PF2e writes a label: the one with exceptions and
  * no value (`applicationLabel`), only the type (`typeLabel`), or an immunity's whole `label` (iwr.ts). Two that
- * read the same: nothing is learned. */
+ * read the same: nothing is learned. Nor from a redirected one: another entry than the one named took the damage. */
 export function iwrMatch(app, attrs) {
   const key = LISTS[app?.category];
-  if (!key || app.ignored || !Number(app.adjustment)) return null;
+  if (!key || app.ignored || app.redirect || !Number(app.adjustment)) return null;
   for (const p of ["applicationLabel", "typeLabel", "label"]) {
     const hit = (attrs?.[key] ?? []).filter(x => x[p] === app.type);
     if (hit.length) return hit.length === 1 ? { key, entry: hit[0] } : null;
   }
   return null;
 }
-/* that entry's line on the card: { sec, id }, or null (one an effect lent it isn't on the card) */
+/* that entry's line on the card: { sec, line }, or null (one an effect lent it isn't on the card) */
 export function iwrLine(sections, { key, entry }) {
   const sec = key === "weaknesses" ? "weaknesses" : "resistances", prefix = { weaknesses: "w-", resistances: "r-", immunities: "i-" }[key];
   let lines = (sections.find(s => s.key === sec)?.lines ?? []).filter(l => l.id.startsWith(prefix) && l.data?.type === entry.type);
   if (lines.length > 1) lines = lines.filter(l => l.data.label === entry.label);
-  return lines.length === 1 ? { sec, id: lines[0].id } : null;
+  return lines.length === 1 ? { sec, line: lines[0] } : null;
 }
 
 const WIDE = { physical: ["slashing", "piercing", "bludgeoning"], energy: ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"] };
@@ -155,6 +158,16 @@ export function dealtTypes({ amount, applications = [], instances = [], total = 
   return { types, weak: !applications.some(a => a.category === "weakness"), resist: !bypass && !applications.some(a => a.category === "resistance") };
 }
 
+/* What a damage card proves when the roll behind it isn't certain: `rolls`, the item's rolls before the card, the nearest first ({ open: the
+ * table saw it, total, instances, bypass }). Rolls that could each explain the amount and differ in their types prove nothing, nor does one
+ * nobody saw. */
+export function provenHit(base, rolls) {
+  const could = (rolls ?? []).map(r => ({ open: r.open, hit: dealtTypes({ ...base, ...r }) })).filter(x => x.hit), first = could.find(x => x.open)?.hit;
+  const types = h => [...h.types].sort().join();
+  if (!first || could.some(x => types(x.hit) !== types(first))) return null;
+  return { ...first, resist: could.every(x => x.hit.resist) };
+}
+
 /* ---- what it used (F-2) ---- */
 /* the attack's own damage types among those rolled, in the stat block's order; what was rolled when none is its own (versatile) */
 export function typesSeen(own, rolled) {
@@ -163,7 +176,10 @@ export function typesSeen(own, rolled) {
   return (mine.length ? mine : rolled ?? []).map(p => ({ type: p.type, ...(p.category ? { category: p.category } : {}) })).filter((p, i, a) => a.findIndex(x => same(x, p)) === i);
 }
 const typeWords = types => (types ?? []).map(p => [p.category, p.type].filter(Boolean).join(" ")).join(" plus ");
-export const partText = (sec, p) => (sec === "spells" ? `Cast ${p.spells.join(", ")}` : `${p.ranged ? "Ranged" : "Melee"} ${p.name}${p.types?.length ? `, ${typeWords(p.types)}` : ""}`);
+export const partText = (sec, p) => (sec === "spells" ? `Cast ${p.spells.join(", ")}`
+  : sec === "weaknesses" ? `Weakness: ${p.label}${p.value ? ` ${p.value}` : ""}`
+  : sec === "resistances" ? (p.immune ? `Immune to ${p.label}` : `Resistance: ${p.label}${p.n ? (p.exact ? ` ${p.n}` : `, at least ${p.n}`) : ""}`)
+  : `${p.ranged ? "Ranged" : "Melee"} ${p.name}${p.types?.length ? `, ${typeWords(p.types)}` : ""}`);
 
 export function seeAttack(card, id, { name, ranged }, types = []) {
   if (lineKnown(card, "attacks", id)) return false;
@@ -178,6 +194,33 @@ export function seeSpell(card, id, name) {
   p.spells.push(name);
   return true;
 }
+/* A weakness, resistance or immunity PF2e applied (D2): its type and what the damage showed, never the line's exceptions or what doubles it.
+ * `n`: how much it changed the damage; `through`: some damage still got through, so the table can work the reduction out. A change that isn't
+ * the line's own number (doubled against this damage, or raised by a spell) shows the type and no number. */
+export function seeIwr(card, sec, line, n, through) {
+  if (lineKnown(card, sec, line.id)) return false;
+  const all = ((card.sight ??= {}).parts ??= {})[sec] ??= {}, p = all[line.id], was = JSON.stringify(p), d = line.data ?? {}, own = Number(d.value);
+  const by = Math.abs(Number(n) || 0), base = { type: d.type, label: d.typeLabel ?? d.type };
+  if (line.id.startsWith("i-")) all[line.id] = { ...base, immune: true };
+  else if (sec === "weaknesses") all[line.id] = { ...base, value: by === own ? by : p?.value ?? null };
+  else {
+    const at = by <= own ? by : 0, most = Math.max(p?.n ?? 0, at);
+    all[line.id] = { ...base, n: most, exact: most === at && at === own && !!through || (!!p?.exact && most === p.n) };
+  }
+  return JSON.stringify(all[line.id]) !== was;
+}
+/* damage types the party has seen a weakness (`sec` "weaknesses"), or a resistance or immunity ("resistances") to */
+export const seenTypes = (card, sec) => Object.values(card.sight?.parts?.[sec] ?? {}).map(p => p.type);
+/* damage that landed with nothing to it: remembered, so no later lie names that type (`hit`: dealtTypes) */
+export function notePlain(card, hit) {
+  let any = false;
+  for (const [k, on, sec] of [["weak", hit?.weak, "weaknesses"], ["resist", hit?.resist, "resistances"]]) {
+    if (!on || card.known?.[sec] === "all") continue;
+    const had = card.sight?.plain?.[k] ?? [], more = [...hit.types].filter(t => !had.includes(t));
+    if (more.length) { ((card.sight ??= {}).plain ??= {})[k] = [...had, ...more]; any = true; }
+  }
+  return any;
+}
 /* a whole line learned by sight: known like a critical success's extra line, and marked */
 export function seeLine(card, sec, id) {
   if (lineKnown(card, sec, id)) return false;
@@ -189,11 +232,12 @@ export function seeLine(card, sec, id) {
 
 /* ---- on the card ---- */
 export const bySight = (card, sec, id) => card.known?.[sec] !== "all" && !!card.sight?.lines?.[sec]?.includes(id) && lineKnown(card, sec, id);
-/* a section's partly seen lines and clues, in words, that no known line already says: [{ id, text }] */
-export function seenBits(card, sec) {
+/* a section's partly seen lines and clues, in words, that no known line already says: [{ id, text }]. `nums` ({ ac, saves, hp }), for the
+ * GM's view: this creature's own numbers, so each range says whose it is */
+export function seenBits(card, sec, nums = null) {
   if (card.known?.[sec] === "all") return [];
   if (sec === "defences") {
-    const c = card.clues ?? {}, w = k => clueWords(k, c[k]);
+    const c = card.clues ?? {}, own = k => clueKey(k, k === "ac" || k === "hp" ? nums[k] : nums.saves?.[k]), w = k => clueWords(k, c[k], nums ? own(k) : null);
     return [["ac", "ac", w("ac")], ["ac", "saves", SAVES.map(w).filter(Boolean).join("; ")], ["hp", "hp", w("hp")]]
       .filter(([line, , text]) => text && !lineKnown(card, sec, line)).map(([, id, text]) => ({ id: `clue-${id}`, text }));
   }
@@ -202,6 +246,8 @@ export function seenBits(card, sec) {
 /* Hide: what was seen of a section goes too */
 export function clearSight(card, sec) {
   delete card.sight?.lines?.[sec]; delete card.sight?.parts?.[sec];
+  if (sec === "weaknesses") delete card.sight?.plain?.weak;
+  if (sec === "resistances") delete card.sight?.plain?.resist;
   if (sec === "defences") card.clues = {};
 }
 
@@ -220,5 +266,5 @@ export function lieNumber(want, truth, list, avoid = []) {
   for (let d = 0; d <= Math.abs(want - truth) + 40; d++) for (const n of [want + d, want - d]) if (ok(n)) return n;
   return truth;
 }
-/* the clues rule out a number a line of text gives (only where one variant is known) */
-export const cluesDeny = (clues, text) => Object.entries(liedNumbers(text)).some(([k, n]) => clues?.[k]?.length === 1 && !fits(clues[k][0], n));
+/* the clues rule out a number a line of text gives, for every variant the party has a clue about */
+export const cluesDeny = (clues, text) => Object.entries(liedNumbers(text)).some(([k, n]) => clues?.[k]?.length && clues[k].every(v => !fits(v, n)));

@@ -4,7 +4,7 @@
 import { ID } from "./ids.mjs";
 import { numbersOf, isTemp } from "./facts.mjs";
 import { learnInFight, offCards } from "./store.mjs";
-import { SAVES, mayTeach, dcKey, checkBound, saveBound, addClue, hpStep, parseApplications, statedNumbers, iwrMatch, iwrLine, dealtTypes, typesSeen, seeAttack, seeSpell, seeLine } from "./sight.mjs";
+import { SAVES, mayTeach, dcKey, checkBound, saveBound, addClue, hpStep, parseApplications, statedNumbers, iwrMatch, iwrLine, isPublic, dealtTypes, provenHit, typesSeen, seeAttack, seeSpell, seeLine, seeIwr } from "./sight.mjs";
 
 const TOOLBELT = "pf2e-toolbelt", VISIONER = "pf2e-visioner";
 const warn = text => { console.warn(`${ID} | ${text}`); };
@@ -16,20 +16,29 @@ const tokenAt = uuid => { const d = uuid ? fromUuidSync(uuid, { strict: false })
 const speakerToken = m => (m.speaker?.scene && m.speaker?.token ? game.scenes.get(m.speaker.scene)?.tokens.get(m.speaker.token) ?? null : null);
 /* a fight is found by its combatants: one started the usual way is linked to no scene (traps) */
 const fightOf = token => game.combats.find(c => c.started && c.combatants.some(x => x.tokenId === token.id && x.sceneId === token.parent?.id)) ?? null;
-/* With PF2e Visioner on: does one of the party's characters see it? No character's token on the scene, or no answer: yes. */
+/* With PF2e Visioner on: does one of the party's characters see it, or at least know where it is (hidden)? No character's token on the scene, or
+ * no answer: yes. It answers "observed" for any token off the scene this page is viewing, so there nothing is learned (D3). */
 function perceived(token) {
   const api = active(VISIONER) ? game.modules.get(VISIONER).api : null;
   if (typeof api?.getVisibility !== "function") return true;
+  if (token.parent?.id !== canvas?.scene?.id) return false;
   const party = new Set((game.actors.party?.members ?? []).map(a => a?.id));
   const eyes = [...(token.parent?.tokens ?? [])].filter(t => t.actor?.type === "character" && (party.size ? party.has(t.actor.id) : t.actor.hasPlayerOwner));
   if (!eyes.length) return true;
-  try { return eyes.some(t => { const s = api.getVisibility(t.id, token.id); return !s || s === "observed" || s === "concealed"; }); } catch { return true; }
+  try { return eyes.some(t => { const s = api.getVisibility(t.id, token.id); return !s || ["observed", "concealed", "hidden"].includes(s); }); } catch { return true; }
 }
-function teaches(token, message) {
+/* Who may teach (D4): a creature's own cards and its damage only from a GM's page, which is where they are made; a check against it from the
+ * roller's owner too. A player could post a made-up card that pins its AC. */
+const byGM = message => !!message.author?.isGM;
+function byRoller(message) {
+  const actor = speakerToken(message)?.actor ?? game.actors.get(message.speaker?.actor);
+  return byGM(message) || !!(message.author && actor?.testUserPermission?.(message.author, "OWNER"));
+}
+function teaches(token, message, trusted = byGM(message)) {
   const actor = token?.actor;
   if (!actor || actor.type !== "npc") return false;
   return mayTeach({
-    on: setting(ID, "fights"), type: actor.type, inFight: fightOf(token), hidden: token.hidden, offCards: offCards(actor), perceived: perceived(token),
+    trusted, on: setting(ID, "fights"), type: actor.type, inFight: fightOf(token), hidden: token.hidden, offCards: offCards(actor), perceived: perceived(token),
     message: { whisper: message.whisper ?? [], blind: message.blind, mode: message.flags?.pf2e?.context?.messageMode ?? null },
   });
 }
@@ -46,7 +55,7 @@ const lineOf = (sections, sec, item) => sections.find(s => s.key === sec)?.lines
 function fromCheck(message, ctx) {
   const key = dcKey(ctx.dc?.slug), token = key && ctx.type !== "saving-throw" ? tokenAt(ctx.target?.token) : null;
   /* PF2e's "show results" off: the table doesn't see whether it hit */
-  if (!token || game.pf2e?.settings?.metagame?.results === false || !teaches(token, message)) return [];
+  if (!token || game.pf2e?.settings?.metagame?.results === false || !teaches(token, message, byRoller(message))) return [];
   const n = numbersOf(token.actor), plain = key === "ac" ? n.ac : n.saves[key];
   const bound = checkBound({ key, total: message.rolls?.[0]?.total, dc: Number(ctx.dc.value), plain });
   return bound ? [{ token, learn: card => addClue(card, key, plain, bound, warn) }] : [];
@@ -80,9 +89,9 @@ function rolledTypes(roll) {
 }
 
 /* PF2e Toolbelt can keep a monster's ability and spell cards anonymous ("Is using an ability..") until the GM reveals them: the table saw no
- * words, so nothing is learned until then. A spell a party member has is shown at once. */
-function shown(message, kind, item) {
-  if (!active(TOOLBELT) || !setting(TOOLBELT, `anonymous.${kind}`) || message.flags?.[TOOLBELT]?.anonymous?.revealed) return true;
+ * words, so nothing is learned until then. A spell a party member has is shown at once, and a creature a player owns is never kept anonymous. */
+function shown(message, kind, item, actor) {
+  if (actor?.hasPlayerOwner || !active(TOOLBELT) || !setting(TOOLBELT, `anonymous.${kind}`) || message.flags?.[TOOLBELT]?.anonymous?.revealed) return true;
   if (kind !== "spell" || !item?.sourceId) return false;
   return (game.actors.party?.members ?? []).some(a => (a?.itemTypes?.spell ?? []).some(sp => {
     const e = sp.sourceId === item.sourceId ? sp.spellcasting : null;
@@ -98,7 +107,7 @@ function fromItem(message, f, ctx) {
   const id = ctx.type === "self-effect" ? ctx.item : ownItem(token, f), item = id ? token.actor.items.get(id) : null;
   if (!item) return [];
   if (item.type === "action" && (!ctx.type || ctx.type === "self-effect")) {
-    if (!shown(message, "action", item) || !teaches(token, message)) return [];
+    if (!shown(message, "action", item, token.actor) || !teaches(token, message)) return [];
     return [{ token, learn: (card, sections) => {
       for (const sec of ["abilities", "reactions"]) { const line = lineOf(sections, sec, id); if (line) return seeLine(card, sec, line.id); }
       return false;
@@ -106,21 +115,24 @@ function fromItem(message, f, ctx) {
   }
   /* a spell only shown in chat makes the same card: a cast carries this option (traps) */
   if (item.type === "spell" && f.casting?.id && f.origin?.rollOptions?.includes("origin:action:slug:cast-a-spell")) {
-    if (!shown(message, "spell", item) || !teaches(token, message)) return [];
+    if (!shown(message, "spell", item, token.actor) || !teaches(token, message)) return [];
     const entry = item.isRitual ? "rituals" : f.casting.id;
     return [{ token, learn: (card, sections) => { const line = lineOf(sections, "spells", entry); return line ? seeSpell(card, line.id, item.name) : false; } }];
   }
   return [];
 }
 
-/* the damage roll a damage card came from: the latest one of the same item */
-function rollBehind(message, uuid) {
-  const all = game.messages?.contents ?? [];
-  for (let i = all.length - 1, n = 0; uuid && i >= 0 && n < 40; i--, n++) {
-    const m = all[i], f = m.flags?.pf2e;
-    if (m.id !== message.id && f?.context?.type === "damage-roll" && f.origin?.uuid === uuid) return m.rolls?.[0] ?? null;
-  }
-  return null;
+/* the damage rolls a damage card may have come from: the same item's among the 40 chat cards before it, the nearest first */
+function rollsBehind(message, uuid) {
+  const all = game.messages?.contents ?? [], at = all.findIndex(m => m.id === message.id), before = at < 0 ? all : all.slice(0, at);
+  return !uuid ? [] : before.slice(-40).reverse().filter(m => m.flags?.pf2e?.context?.type === "damage-roll" && m.flags.pf2e.origin?.uuid === uuid && m.rolls?.[0]).map(m => {
+    const roll = m.rolls[0], by = roll.options?.bypass;
+    return {
+      open: isPublic({ whisper: m.whisper ?? [], blind: m.blind, mode: m.flags.pf2e.context.messageMode ?? null }), total: roll.total ?? null,
+      instances: (roll.instances ?? []).map(i => ({ type: i.type, total: Number(i.total), persistent: !!i.persistent && !i.options?.evaluatePersistent })),
+      bypass: !!(by?.resistance?.ignore?.length || by?.resistance?.redirect?.length || by?.immunity?.redirect?.length),
+    };
+  });
 }
 /* PF2e's damage-taken card (F-3, F-6, F-8). It comes after the hit points are written; a hit brought to nothing has no `appliedDamage`. */
 function fromDamage(message, f, ctx) {
@@ -134,15 +146,13 @@ function fromDamage(message, f, ctx) {
   const out = { token, hp: { before: after + off, after, temp, amount, healing, truth } };
   if (healing) return [out];
   const applied = parseApplications(content), attrs = actor.attributes ?? {};
-  const matched = applied.map(a => iwrMatch(a, attrs)).filter(Boolean).map(({ key, entry }) => ({ key, entry: { type: entry.type, label: entry.label } }));
-  if (matched.length) out.learn = (card, sections) => matched.reduce((any, m) => { const l = iwrLine(sections, m); return (l && seeLine(card, l.sec, l.id)) || any; }, false);
+  /* a redirect (an attack that goes for the lesser resistance) leaves the resistances' names and numbers unsure on the whole card */
+  const turned = applied.some(a => a.redirect), through = amount > 0 || (said.length === 1 && said[0] > 0);
+  const matched = applied.map(a => ({ ...iwrMatch(a, attrs), by: a.adjustment })).filter(m => m.key && !(turned && m.key === "resistances")).map(({ key, entry, by }) => ({ key, by, entry: { type: entry.type, label: entry.label } }));
+  if (matched.length) out.learn = (card, sections) => matched.reduce((any, m) => { const l = iwrLine(sections, m); return (l && seeIwr(card, l.sec, l.line, m.by, through)) || any; }, false);
   if (amount > 0 && game.pf2e?.settings?.iwr) {
     const sure = f.origin?.type === "condition" ? (ctx.options ?? []).map(o => /^damage:type:(.+)$/.exec(o)?.[1]).filter(Boolean) : [];
-    const roll = sure.length ? null : rollBehind(message, f.origin?.uuid), by = roll?.options?.bypass;
-    out.hit = dealtTypes({
-      amount, applications: applied, sure, total: roll?.total ?? null, instances: (roll?.instances ?? []).map(i => ({ type: i.type, total: Number(i.total), persistent: !!i.persistent && !i.options?.evaluatePersistent })),
-      bypass: !!(by?.resistance?.ignore?.length || by?.resistance?.redirect?.length || by?.immunity?.redirect?.length),
-    });
+    out.hit = sure.length ? dealtTypes({ amount, applications: applied, sure }) : provenHit({ amount, applications: applied }, rollsBehind(message, f.origin?.uuid));
   }
   return [out];
 }
@@ -163,35 +173,46 @@ export function readCard(message) {
 }
 
 /* PF2e Toolbelt's Target Helper rolls a target's save inside the spell's own card: its flag keeps the total, the die, the modifiers at work and
- * whether it was private, and players see the total there */
-export function readTargetSaves(message, change) {
+ * whether it was private, and players see the total there. The card is the caster's, so it is the one who wrote the save there (`user`) who must be
+ * a GM (D4). */
+export function readTargetSaves(message, change, user) {
   const h = message.flags?.[TOOLBELT]?.targetHelper, out = [];
-  if (!h || h.private) return out;
+  if (!h || h.private || !user?.isGM) return out;
   for (const [v, variant] of Object.entries(change?.saveVariants ?? {})) for (const id of Object.keys(variant?.saves ?? {})) {
     const save = h.saveVariants?.[v]?.saves?.[id], uuid = [...(h.targets ?? []), ...(h.splashTargets ?? [])].find(u => String(u).endsWith(`.Token.${id}`)), token = tokenAt(uuid);
-    if (!save || save.private || !SAVES.includes(save.statistic) || !token || !teaches(token, message)) continue;
+    if (!save || save.private || !SAVES.includes(save.statistic) || !token || !teaches(token, message, true)) continue;
     out.push(...fromSave(token, save.statistic, { total: Number(save.value), nat: Number(save.die), mods: save.modifiers }));
   }
   return out;
 }
 
-/* ---- one at a time, in the order the cards came ---- */
+/* ---- in the order the cards came ---- */
 let queue = Promise.resolve();
+const waiting = [];
 export function learnFrom(found) {
-  for (const x of found) {
-    const fight = x.hp ? fightOf(x.token) : null, { token } = x, actor = token.actor, img = token.texture?.src;
-    queue = queue.then(async () => {
-      let learn = x.learn ?? (() => false), clue = false;
-      if (fight && Number.isFinite(x.hp.truth)) {
-        const was = fight.flags?.[ID]?.hp?.[token.id] ?? null, { rec, bound } = hpStep(was, x.hp), before = learn;
-        if (rec && JSON.stringify(rec) !== JSON.stringify(was)) await fight.update({ [`flags.${ID}.hp.${token.id}`]: rec }, { render: false });
-        clue = !!bound;
-        if (bound) learn = (card, sections) => { const a = before(card, sections), b = addClue(card, "hp", x.hp.truth, bound, warn); return a || b; };
-      }
-      if (x.learn || x.hit || clue) await learnInFight({ actor, img, learn, hit: x.hit ?? null });
-    }).catch(e => { console.error(`${ID} |`, e); });
-  }
+  for (const x of found) waiting.push({ x, fight: x.hp ? fightOf(x.token) : null, actor: x.token.actor, img: x.token.texture?.src });
+  queue = queue.then(drain).catch(e => { console.error(`${ID} |`, e); });
   return queue;
+}
+/* Everything waiting at once: a spell on six creatures is one write of each fight's damage counts and one of the cards, not six. */
+async function drain() {
+  const list = waiting.splice(0), counts = new Map(), lessons = [];
+  for (const { x, fight, actor, img } of list) {
+    const learns = x.learn ? [x.learn] : [];
+    if (fight && Number.isFinite(x.hp.truth)) {
+      const id = x.token.id, now = counts.get(fight) ?? counts.set(fight, {}).get(fight), was = now[id] ?? fight.flags?.[ID]?.hp?.[id] ?? null;
+      const { rec, bound } = hpStep(was, x.hp);
+      if (rec && JSON.stringify(rec) !== JSON.stringify(was)) now[id] = rec;
+      if (bound) learns.push(card => addClue(card, "hp", x.hp.truth, bound, warn));
+    }
+    if (learns.length || x.hit) lessons.push({ actor, img, hit: x.hit ?? null, learn: (card, sections) => learns.reduce((any, f) => f(card, sections) || any, false) });
+  }
+  for (const [fight, now] of counts) {
+    if (!Object.keys(now).length) continue;
+    /* a fight that was deleted meanwhile must not cost what its last blow taught */
+    try { await fight.update(Object.fromEntries(Object.entries(now).map(([id, rec]) => [`flags.${ID}.hp.${id}`, rec])), { render: false }); } catch (e) { console.warn(`${ID} | the damage count wasn't kept`, e); }
+  }
+  if (lessons.length) await learnInFight(lessons);
 }
 
 const mine = () => !!game.users?.activeGM?.isSelf;
@@ -199,11 +220,11 @@ Hooks.on("createChatMessage", message => {
   if (!mine()) return;
   try { learnFrom(readCard(message)); } catch (e) { console.error(`${ID} |`, e); }
 });
-Hooks.on("updateChatMessage", (message, change) => {
+Hooks.on("updateChatMessage", (message, change, options, userId) => {
   const c = change?.flags?.[TOOLBELT];
   if (!c || !mine()) return;
   try {
     if (c.anonymous?.revealed) learnFrom(fromItem(message, message.flags?.pf2e ?? {}, message.flags?.pf2e?.context ?? {}));
-    if (c.targetHelper?.saveVariants) learnFrom(readTargetSaves(message, c.targetHelper));
+    if (c.targetHelper?.saveVariants) learnFrom(readTargetSaves(message, c.targetHelper, game.users.get(userId)));
   } catch (e) { console.error(`${ID} |`, e); }
 });

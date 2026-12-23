@@ -28,6 +28,9 @@ export function chatShapes() {
     const f = m.flags?.pf2e, c = f?.context;
     if (!c?.type || !(c.type in seen)) continue;
     seen[c.type]++;
+    if (["attack-roll", "saving-throw", "damage-roll"].includes(c.type) && !["public", "gm", "blind", "self", "ic"].includes(c.messageMode)) odd.add(`${c.type} message mode: ${c.messageMode}`);
+    if (c.target && !/^Scene\.\w+\.Token\.\w+$/.test(c.target.token ?? "")) odd.add(`${c.type} target token: ${c.target.token}`);
+    if (f.origin && typeof f.origin.uuid !== "string") odd.add(`${c.type} origin without a uuid`);
     if (c.type === "attack-roll" && c.target && !["armor", "ac", "fortitude", "reflex", "will"].includes(String(c.dc?.slug ?? "").replace(/-dc$/, ""))) odd.add(`attack roll DC slug: ${c.dc?.slug}`);
     if (c.type === "saving-throw" && (!["fortitude", "reflex", "will"].includes(f.modifierName) || !Array.isArray(f.modifiers))) odd.add(`saving throw: modifierName ${f.modifierName}, modifiers ${typeof f.modifiers}`);
     if (c.type === "damage-roll" && !Array.isArray(m.rolls?.[0]?.instances)) odd.add("damage roll without instances");

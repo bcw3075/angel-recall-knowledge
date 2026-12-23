@@ -18,17 +18,19 @@ const LIKE = {
   unfamiliar: { like: "Unfamiliar", tip: "Untrained, or not likely to succeed." },
 };
 const EYE = `<i class="fa-solid fa-eye rk-eye" role="img" aria-label="Seen in a fight" data-tooltip="Seen in a fight"></i>`;
+/* what the mark means, in words, under a player's card that has one (a tooltip needs a mouse) */
+const EYE_NOTE = `<p class="rk-note rk-seen-note"><i class="fa-solid fa-eye" inert></i> Seen in a fight</p>`;
+const REDRAW_MS = 250;
 const apps = new Map();   /* kind -> open window */
 let toolsOpen = false;    /* the GM tools stay as the GM left them, from one card to the next */
 
 export function openCards() { return [...apps.values()]; }
 /* `clock`: a redraw for the world clock only happens when what the window shows about rests and
- * follow-up DCs changes (a redraw closes an open dropdown) */
-export function refreshCards({ clock = false } = {}) {
+ * follow-up DCs changes; `changed`: the cards were written, and only a window whose own card changed draws again (0.4.0) */
+export function refreshCards({ clock = false, changed = false } = {}) {
   for (const a of apps.values()) {
-    if (!a.rendered) continue;
-    if (clock) { const sig = a.clockSig(); if (sig === a.lastClockSig) continue; }
-    a.render();
+    if (!a.rendered || (clock && a.clockSig() === a.lastClockSig)) continue;
+    a.redrawSoon({ force: !changed });
   }
 }
 
@@ -45,9 +47,7 @@ export function onActorChanged(actor, { deleted = false } = {}) {
     app.facts = null;
     if (deleted && (app.actor === actor || baseActorOf(app.actor)?.id === actor.id)) { app.actor = null; app.token = null; }
     if (app.actor && !game.user.isGM && offCards(app.actor)) { app.close(); continue; }
-    /* a burst of changes (a turn's start, an effect running out) redraws once */
-    clearTimeout(app.changeTimer);
-    app.changeTimer = setTimeout(() => { if (!app.rendered) return; if (app.busy) { app.render(); return; } /* a roll or a Lore question is out: it moves when that ends */ app.follow().then(stay => { if (stay) app.render(); }).catch(e => console.error(`${ID} |`, e)); }, 300);
+    app.redrawSoon({ force: true, follow: true });
   }
 }
 
@@ -136,6 +136,32 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
 
   static DEFAULT_OPTIONS = { classes: [`${ID}-card`], window: { title: "Recall Knowledge", icon: "fa-solid fa-brain", resizable: true }, position: { width: 560, height: 640 } };
 
+  /* Every redraw nobody at this window asked for comes through here (0.4.0): a burst of changes (a blow on six creatures, a turn's start) draws
+   * once, and never while the character list is open or a button is held down, which a redraw would close or swallow. `force`: draw even when
+   * the card itself is as last drawn; `follow`: its creature changed, so it may use another card now. */
+  redrawSoon({ force = false, follow = false } = {}) {
+    this.wants = { force: force || !!this.wants?.force, follow: follow || !!this.wants?.follow };
+    this.redrawTimer ??= setTimeout(() => { this.redrawTimer = null; this.redrawNow(); }, REDRAW_MS);
+  }
+  redrawNow() {
+    if (!this.rendered) { this.wants = null; return; }
+    if (this.inHand()) { this.redrawSoon(); return; }
+    const { force, follow } = this.wants ?? {};
+    this.wants = null;
+    if (!force && this.drawn === this.cardSig()) return;
+    if (!follow || this.busy) { this.render(); return; }   /* a roll or a Lore question is out: it moves when that ends */
+    this.follow().then(stay => { if (stay) this.render(); }).catch(e => console.error(`${ID} |`, e));
+  }
+  cardSig() { return JSON.stringify(cardOf(this.kind) ?? null); }
+  /* the character list is open, or a button is being pressed. A browser that can't say whether a list is open: from the press that opens it
+   * until a choice is made or it loses the focus */
+  inHand() {
+    const root = this.element, list = root?.querySelector?.("select[data-char]");
+    if (root?.querySelector?.("button:active")) return true;
+    if (!list) return false;
+    try { return list.matches(":open"); } catch { return !!this.picking; }
+  }
+
   get gmView() { return game.user.isGM && !this.asPlayer; }
   /* drawn from what the card kept: its creature's sheet can't be read on this page (RK-3) */
   get asSeen() { return !this.actor; }
@@ -154,6 +180,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
       this.loreSeen = card.lore ?? "";
     }
     this.lastClockSig = this.clockSig();
+    this.drawn = this.cardSig();
     return `<div class="rk-wrap">${this.cardHTML(card)}${this.footHTML(card)}</div>`;
   }
 
@@ -198,8 +225,9 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     const title = named ? f.name : "Unknown creature";
     const sub = named ? f.head || "" : "Level ?";
     const hint = this.asSeen ? "This creature's sheet is no longer here. This is what the party learned." : "";
+    const body = `<div class="rk-card">${this.gmView ? this.gmToolsHTML(card) : ""}${this.sections.map(s => (this.gmView ? this.gmSection(card, s) : this.playerSection(card, s))).join("")}</div>`;
     return `<header class="rk-head"><h2>${esc(title)}</h2><span class="rk-sub">${esc(sub)}</span></header>${hint ? `<p class="rk-note">${esc(hint)}</p>` : ""}`
-      + `<div class="rk-card">${this.gmView ? this.gmToolsHTML(card) : ""}${this.sections.map(s => (this.gmView ? this.gmSection(card, s) : this.playerSection(card, s))).join("")}</div>`;
+      + body + (!this.gmView && body.includes(EYE) ? EYE_NOTE : "");
   }
 
   /* `seen`: learned by watching it fight (0.4.0) */
@@ -226,19 +254,20 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     const v = sectionView(card, s);
     /* the kept lines are only the known ones, so "every line known" needs the kept count */
     if (this.asSeen && card.known?.[s.key] !== "all" && !v.lieLines) v.state = partyState(card, s.key, card.total?.[s.key] ?? null);
+    /* and what was seen in part still shows (0.4.0) */
+    if (this.asSeen && !v.lieLines && v.state !== "all") v.bits = seenBits(card, s.key);
     return v;
   }
 
   playerSection(card, s) {
     const v = this.viewOf(card, s);
     const eyed = l => this.lineHTML(l, "", bySight(card, s.key, l.id)), bits = (v.bits ?? []).map(l => this.lineHTML(l, "", true)).join("");
-    /* what was only seen in a fight never reads as known */
     const status = v.state === "all" ? "Known" : v.state !== "partial" ? "Unknown" : v.lines.some(l => !bySight(card, s.key, l.id)) ? "Partly known" : "Partly seen";
     const none = `<div class="rk-line">Nothing notable.</div>`;
     let body;
     if (v.lieLines) {
       const lines = v.lieLines.map(l => (l.id ? s.lines.find(x => x.id === l.id) : { text: l.text })).filter(Boolean);
-      body = lines.map(l => this.lineHTML(l)).join("") + v.more.map(eyed).join("") + bits || none;
+      body = lines.map(l => this.lineHTML(l)).join("") || none;
       if (v.wrong) body += this.wrongHTML(s, v.wrong);
     } else if (v.state === "all") {
       body = (s.lines.length ? s.lines.map(eyed).join("") : none) + (v.wrong ? this.wrongHTML(s, v.wrong) : "");
@@ -266,8 +295,8 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     /* the sheet is gone: what the party hadn't learned isn't kept, which isn't "nothing" */
     const lost = this.asSeen && state !== "all" ? lostLines(card, s) : 0;
     if (lost) body = `${s.lines.length ? body : ""}<div class="rk-line rk-hidden">${lost === 1 ? "One line" : `${lost} lines`} the party hadn't learned went with the creature's sheet.</div>`;
-    /* what the party has only seen part of, under the true lines (0.4.0) */
-    const bits = seenBits(card, s.key);
+    /* what the party has only seen part of, under the true lines, each range saying whether it is about this creature (0.4.0) */
+    const bits = seenBits(card, s.key, this.asSeen ? null : this.facts);
     if (bits.length) body += bits.map(b => this.lineHTML({ ...b, text: `The party saw: ${b.text}` }, "rk-known", true)).join("");
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
@@ -382,7 +411,11 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
       el.addEventListener("click", ev => { if (ev.target.closest("summary, details .rk-desc, .rk-gap, .rk-tools, button, textarea, input, select, a")) return; ask(el.dataset.sec); });
     }
     for (const b of root.querySelectorAll("[data-ask]")) b.addEventListener("click", ev => { ev.stopPropagation(); ask(b.dataset.ask); });
-    root.querySelector("select[data-char]")?.addEventListener("change", ev => { this.charId = ev.target.value; this.choice = null; this.message = null; this.render(); });
+    root.querySelector("select[data-char]")?.addEventListener("change", ev => { this.picking = false; this.charId = ev.target.value; this.choice = null; this.message = null; this.render(); });
+    const who = root.querySelector("select[data-char]");
+    this.picking = false;
+    for (const e of ["mousedown", "keydown"]) who?.addEventListener(e, ev => { this.picking = e === "mousedown" || [" ", "Enter", "ArrowDown", "ArrowUp"].includes(ev.key); });
+    who?.addEventListener("blur", () => { this.picking = false; });
     for (const b of root.querySelectorAll("[data-choice]")) b.addEventListener("click", () => { this.choice = b.dataset.choice; this.render(); });
     root.querySelector("[data-roll]")?.addEventListener("click", ev => { this.roll(ev); });
     root.querySelector("[data-cancel-lore]")?.addEventListener("click", () => { cancelLore(); });

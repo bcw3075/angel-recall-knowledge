@@ -32,7 +32,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 - **What the party knows is counted one way** (0.2.0, RK-5): the GM's view ("Party knows", "Party knows part", the GM tools' count) and "What we know" use `partyState`, exactly what the player's card shows; Hide is offered whenever the party has anything in a section, lines learned one at a time included.
 - **The card follows its creature** (0.2.0, RK-10): an open card reads the creature again when it or its items change, and closes on players' pages when the GM keeps it off the cards; a deleted creature's open card goes on from what the card kept.
 - **More of the stat block, as PF2e prints it** (0.2.0): persistent, splash and precision damage keep that word (RK-4); the Skills line has the creature's Lores and leaves out the untrained skills PF2e adds (RK-7); innate spells show their uses a day, "(×3)" (RK-17; at will and constant are in PF2e's own names); an attack effect with no name shows its slug (RK-8); the "about" text is cut at a sentence end with "…" (RK-20).
-- **What was seen in a fight** (0.4.0, `docs/features/fights.md`): an eye mark on the line for players and GM, "Partly seen" for a section known only that way, "The party saw: …" under the GM's true lines, and Hide offered for it. Beside a lie the party believes, whole lines and spells seen since show too; attacks and number clues don't (the lie words those itself).
+- **What was seen in a fight** (0.4.0, `docs/features/fights.md`): an eye mark on the line for players and GM, one line of words under a player's card that has one ("Seen in a fight": a tooltip needs a mouse), "Partly seen" for a section known only that way (never "Known", even when every line was seen), "The party saw: …" under the GM's true lines with whose number each range is, and Hide offered for it. Beside a lie the party believes nothing seen shows: an eye there would give the lie away, and a lie the fight contradicts is crossed out.
 - **The name** shows to players only once the creature is identified (any success); until then "Unknown creature", "Level ?".
 - **A prepared caster's spells come from its slots** (0.2.1): under the rank of the slot they are in (Dispel Magic in a 4th-rank slot is there, not under 2nd), twice when prepared twice ("×2"), used slots too (what it is, not how it is doing). Spells it knows but has in no slot are a last list, "Not prepared". A spontaneous caster's ranks say how many slots it has.
 - **Rituals** (0.2.1): their own line with their DC (they belong to no spellcasting entry, so they were missing).
@@ -40,12 +40,12 @@ The card window: the creature's whole stat block, every section the party hasn't
 - **DCs in a learned ability are shown** (0.2.1, from rk-4 "Exact numbers is fine for this"): PF2e takes DCs out of texts on a player's page unless its Show DCs setting is on; a learned ability's text now keeps them. One its author marked for the GM only stays hidden.
 
 ## How it works
-- `openCard({ token | actor, roller, statistic })` keeps one window per kind (`apps`), redrawn when the `cards` setting changes. `_renderHTML` reads the creature's facts once (`readFacts`; again when the GM's Lore changes) and builds the sections (`buildSections`); `sectionView` (rules.mjs) says what a player sees of each.
+- `openCard({ token | actor, roller, statistic })` keeps one window per kind (`apps`), redrawn when its own card in the `cards` setting changes (since 0.4.0 through `redrawSoon`: a burst once, never while the character list is open or a button is held). `_renderHTML` reads the creature's facts once (`readFacts`; again when the GM's Lore changes) and builds the sections (`buildSections`); `sectionView` (rules.mjs) says what a player sees of each.
 - An ability's or reaction's text is PF2e's description, enriched with `secrets: false`, under a `details` line; clicking inside it doesn't ask.
 - A redraw keeps the scroll of the card and of a long skill list, which descriptions were open, and the GM's unsaved Lore with its caret. The clock redraws an open card only when what it shows about rests and steps changes (`clockSig`; a redraw closes an open dropdown).
 - A card keeps the creature's compendium entry (`src`) beside its world actor (`ref`): "What we know" and the chat button open the compendium entry when the world actor has been deleted, always on the card they named (`openCard`'s `kind`).
 - A window whose token has been deleted asks about the world actor (`refOf`).
-- A section whose every line was learned one at a time (critical successes' extra lines) reads as known.
+- A section whose every line was learned one at a time (critical successes' extra lines) reads as known, unless a fight showed one of them (0.4.0).
 - A crossed-out lie that left something out shows "Nothing notable" (or "Nothing more notable") struck through after "Turned out wrong:"; one that left nothing out shows no struck line (it was true).
 - The public notes (`publicNotes`) are enriched first (their links read as raw `@UUID[...]` text otherwise, seen live) and leave out the GM's secret blocks.
 - Each section keeps its full height in the scrolling card (`flex-shrink: 0`; without it the sections were squeezed and their lines clipped, seen live).
@@ -81,7 +81,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 - (cd-21) {live} 0.3.0: a card dragged and resized opens there again after closing and after a reload; a second card opens a step down and right.
 - (cd-22) {live} 0.3.0: Show and Hide on a section, one press each; a picked section near the bottom stays in sight; "Forget this card" names the creature, and Keep it changes nothing.
 - (cd-23) {unit} 0.3.0: no colour or text size of the module's own; the free spot for a window (the unit tests).
-- (cd-24) {live} {player} 0.4.0: the eye mark, "Partly seen" and the GM's "The party saw" lines, readable in both themes, as GM and as Test Player.
+- (cd-24) {live} {player} 0.4.0: the eye mark, "Seen in a fight" in words under Test Player's card, "Partly seen" and the GM's "The party saw" lines, readable in both themes, as GM and as Test Player.
 - (cd-15) {unit} 0.2.1: slots, rituals, notes, empty DCs, DCs in texts (the unit tests); `tools/test/packs.mjs` runs every creature of PF2e's packs through the card.
 
 ## Traps
