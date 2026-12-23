@@ -21,8 +21,8 @@ export function knowLine(card, sec, id) {
 const PRIVATE = ["gm", "blind", "self", "gmroll", "blindroll", "selfroll"];
 export const isPublic = ({ whisper = [], blind = false, mode = null } = {}) => !whisper.length && !blind && !PRIVATE.includes(mode);
 /* `trusted`: written by someone who could really have made that card (D4), so a player can't forge one */
-export function mayTeach({ on, message, type, inFight, hidden, offCards, perceived = true, trusted = true }) {
-  return !!on && !!trusted && isPublic(message) && type === "npc" && !!inFight && !hidden && !offCards && perceived !== false;
+export function mayTeach({ on, message, type, inFight, hidden, offCards, trusted = true }) {
+  return !!on && !!trusted && isPublic(message) && type === "npc" && !!inFight && !hidden && !offCards;
 }
 
 /* ---- numbers as clues (F-4 to F-7) ---- */
@@ -41,6 +41,12 @@ export function checkBound({ key, total, dc, plain }) {
   const eq = total - (dc - (plain + base)) - base;
   return total >= dc ? { lo: null, hi: eq } : { lo: eq + 1, hi: null };
 }
+/* Is a check card's DC one the creature could really have now (`live`)? One far from it is made up (review R5). PF2e works a check's DC out on a
+ * passing copy of the creature (roll-context/base.ts), so a real one can differ a little: flanking (off-guard, -2) is only on that copy, and so
+ * is what a feat, a spell or an item does to a single attack. 4 is room for off-guard and a -2 together, or for greater cover; a rarer, bigger
+ * change teaches nothing. */
+const DC_SLACK = 4;
+export const nearDC = (dc, live) => Number.isFinite(dc) && Number.isFinite(live) && Math.abs(dc - live) <= DC_SLACK;
 /* The creature's own save: the table sees the total, so its bonus is 1 to 20 less. `own`: the modifiers that make
  * up its plain bonus; every other one at work in the roll is taken off. Null unless that lands exactly on it. */
 export function saveBound({ total, nat, mods, own, plain }) {
@@ -140,6 +146,11 @@ export function iwrLine(sections, { key, entry }) {
   return lines.length === 1 ? { sec, line: lines[0] } : null;
 }
 
+/* how a damage roll became the stated amount: whole, doubled or halved, plus what was applied; undefined when it can't have */
+const timesOf = ({ amount, applications = [], total = null }) => {
+  const adj = applications.reduce((s, a) => s + (Number(a.adjustment) || 0), 0);
+  return [1, 2, 0.5].find(m => Number.isFinite(total) && Math.floor(total * m) + adj === amount);
+};
 const WIDE = { physical: ["slashing", "piercing", "bludgeoning"], energy: ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"] };
 /* What a hit proves about types (F-8): the damage types that surely landed, and whether a weakness (`weak`) or a
  * resistance (`resist`) to them would surely have shown. Null when anything is unsure: the roll doesn't add up to
@@ -148,8 +159,7 @@ export function dealtTypes({ amount, applications = [], instances = [], total = 
   if (!(amount > 0) || applications.some(a => a.category === "immunity" || a.category === "unaffected")) return null;
   const types = new Set(sure);
   if (!types.size) {
-    const adj = applications.reduce((s, a) => s + (Number(a.adjustment) || 0), 0);
-    const by = [1, 2, 0.5].find(m => Number.isFinite(total) && Math.floor(total * m) + adj === amount);
+    const by = timesOf({ amount, applications, total });
     if (!by) return null;
     for (const i of instances) if (!i.persistent && i.total * by >= 1) types.add(i.type);
   }
@@ -166,6 +176,22 @@ export function provenHit(base, rolls) {
   const types = h => [...h.types].sort().join();
   if (!first || could.some(x => types(x.hit) !== types(first))) return null;
   return { ...first, resist: could.every(x => x.hit.resist) };
+}
+
+/* Could the table work a resistance out from the damage roll it saw (R3)? `app`: the resistance as applied, `type`: its own. Yes when it is the
+ * only one on the card and one damage type landed, or when its own type is one single amount in the roll, and that amount was bigger than the
+ * reduction. Every roll that explains the stated amount must say so (`base`, `rolls`: as for provenHit), and one of them in the open. A resistance
+ * to a part of the damage (precision, a critical hit's extra) never: the roll's card doesn't say how much that part was. */
+export function gotPast(base, rolls, app, type) {
+  if (type === "precision" || type === "critical-hits") return false;
+  const by = Math.abs(Number(app.adjustment) || 0), all = (base.applications ?? []).filter(a => a.category === "resistance" && Number(a.adjustment));
+  const takes = t => type === t || type === "all-damage" || !!WIDE[type]?.includes(t);
+  const could = (rolls ?? []).map(r => ({ open: r.open, times: timesOf({ ...base, total: r.total }), list: r.instances ?? [] })).filter(r => r.times);
+  return could.some(r => r.open) && could.every(({ times, list }) => {
+    const hit = list.filter(i => !i.persistent && i.total * times >= 1), own = hit.filter(i => takes(i.type));
+    const one = all.length === 1 && hit.length === 1 ? hit[0] : all.filter(a => a.type === app.type).length === 1 && own.length === 1 ? own[0] : null;
+    return !!one && Math.floor(one.total * times) > by;
+  });
 }
 
 /* ---- what it used (F-2) ---- */
@@ -195,8 +221,8 @@ export function seeSpell(card, id, name) {
   return true;
 }
 /* A weakness, resistance or immunity PF2e applied (D2): its type and what the damage showed, never the line's exceptions or what doubles it.
- * `n`: how much it changed the damage; `through`: some damage still got through, so the table can work the reduction out. A change that isn't
- * the line's own number (doubled against this damage, or raised by a spell) shows the type and no number. */
+ * `n`: how much it changed the damage; `through`: the roll shows that more than that was dealt, so the table can work the reduction out
+ * (gotPast). A change that isn't the line's own number (doubled against this damage, or raised by a spell) shows the type and no number. */
 export function seeIwr(card, sec, line, n, through) {
   if (lineKnown(card, sec, line.id)) return false;
   const all = ((card.sight ??= {}).parts ??= {})[sec] ??= {}, p = all[line.id], was = JSON.stringify(p), d = line.data ?? {}, own = Number(d.value);

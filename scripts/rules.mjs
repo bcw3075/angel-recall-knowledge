@@ -352,7 +352,9 @@ export function settleLies(c, now, sections) {
  * thing (`hit`, from sight.mjs's dealtTypes); the clues rule out a number of a defences lie; it was seen to have something the lie leaves out
  * (a lie says "this is all there is"); or a Strike dealt a type of its own that the lie gives otherwise. `sections`: the creature's, for that
  * last one. A lie told before 0.4.0 doesn't say which attack a line is about: that one stands. Changes `c` in place; true when one was
- * crossed out. */
+ * crossed out. A line the creature the lie was told of never had (another of its kind has one Strike more, seen before or after) is no reason
+ * either: the lie wasn't about it (`of`: that section's line ids; a lie told before 0.4.0 hasn't it). */
+const about = (lie, id) => !lie.of || lie.of.includes(id);
 export function settleFightLies(c, hit = null, sections = null) {
   const wrong = [], leftOut = {
     attacks: (l, p, id) => {
@@ -363,12 +365,12 @@ export function settleFightLies(c, hit = null, sections = null) {
     weaknesses: (l, p) => p.value != null && p.value !== lastNumber(l.text),
     resistances: (l, p) => !!p.immune || (p.exact ? p.n !== lastNumber(l.text) : p.n > lastNumber(l.text)),
   };
-  for (const k of ["abilities", "reactions"]) if (activeLie(c, k) && (c.sight?.lines?.[k] ?? []).some(id => !c.lies[k].had?.includes(id) && !c.lies[k].lines.some(l => l.id === id))) wrong.push(k);
+  for (const k of ["abilities", "reactions"]) if (activeLie(c, k) && (c.sight?.lines?.[k] ?? []).some(id => about(c.lies[k], id) && !c.lies[k].lines.some(l => l.id === id))) wrong.push(k);
   for (const [k, denies] of Object.entries(leftOut)) {
     const lie = activeLie(c, k);
     if (!lie || (k === "attacks" && lie.lines.some(l => l.text && !l.line))) continue;
     for (const [id, p] of Object.entries(c.sight?.parts?.[k] ?? {})) {
-      if (lie.had?.includes(id) || lie.lines.some(l => l.id === id)) continue;
+      if (!about(lie, id) || lie.lines.some(l => l.id === id)) continue;
       const l = lie.lines.find(x => x.line === id || (x.text && p.type && x.type === p.type));
       if (!l || denies(l, p, id)) { wrong.push(k); break; }
     }
@@ -420,12 +422,10 @@ export function applyAttempt(card, sections, facts, { key, name, sec, degree, no
     const lines = lieLines(c, section, facts, rng);
     /* nothing false to tell: the party is told the truth, and it is recorded as the truth */
     const old = pastLines(c, sec);
-    /* seen before, on another of its kind (this one has no such line, so neither the lie nor a success could word it): no reason to catch it (0.4.0) */
-    const had = [...(c.sight?.lines?.[sec] ?? []), ...Object.keys(c.sight?.parts?.[sec] ?? {})].filter(id => !section.lines.some(l => l.id === id));
     /* the last lie only left things out and has turned out wrong: there is no second one to tell that the struck line doesn't deny, so nothing comes to mind (0.2.2) */
     if (c.lies[sec]?.wrong && !lines.some(l => l.text)) { ch.failAt = now; return { card: c, outcome: { kind: "nothing", sec, degree, noLie: true } }; }
     if (lieIsTruth(section, lines)) { truthful = true; c.known[sec] = "all"; settleLies(c, now, sections); }
-    else c.lies[sec] = { lines, by: name, wrong: false, ...(had.length ? { had } : {}), ...(old.some(l => l.text) ? { past: old.filter(l => l.text) } : {}) };
+    else c.lies[sec] = { lines, by: name, wrong: false, of: section.lines.map(l => l.id), ...(old.some(l => l.text) ? { past: old.filter(l => l.text) } : {}) };
     /* a true line it tells (one the fight had shown in part, or pinned) is one they now know, from the fight: kept in words, and once the lie is
      * out the section still reads "Partly seen" */
     if (c.lies[sec]?.lines === lines) for (const l of lines) if (l.id) seeLine(c, sec, l.id);

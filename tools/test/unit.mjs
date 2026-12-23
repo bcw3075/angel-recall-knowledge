@@ -691,9 +691,9 @@ t("0.2.2: Hide takes a lie away with the section", async () => {
 /* ---- 0.4.0: learning from fights ---- */
 const SI = await import("../../scripts/sight.mjs"), WA = await import("../../scripts/watch.mjs"), STUB = await import("./stubs.mjs"), FA = await import("../../scripts/facts.mjs"), CARD = await import("../../scripts/card.mjs");
 t("fights: the gate teaches only what the table saw", () => {
-  const ok = { on: true, message: { whisper: [], blind: false, mode: "public" }, type: "npc", inFight: true, hidden: false, offCards: false, perceived: true };
+  const ok = { on: true, message: { whisper: [], blind: false, mode: "public" }, type: "npc", inFight: true, hidden: false, offCards: false };
   assert.equal(SI.mayTeach(ok), true);
-  for (const no of [{ on: false }, { message: { whisper: ["gm1"] } }, { message: { blind: true } }, { message: { mode: "gm" } }, { message: { mode: "blindroll" } }, { message: { mode: "self" } }, { type: "character" }, { type: "hazard" }, { inFight: false }, { hidden: true }, { offCards: true }, { perceived: false }])
+  for (const no of [{ on: false }, { message: { whisper: ["gm1"] } }, { message: { blind: true } }, { message: { mode: "gm" } }, { message: { mode: "blindroll" } }, { message: { mode: "self" } }, { type: "character" }, { type: "hazard" }, { inFight: false }, { hidden: true }, { offCards: true }])
     assert.equal(SI.mayTeach({ ...ok, ...no }), false, JSON.stringify(no));
   assert.equal(SI.mayTeach({ ...ok, message: { mode: "ic" } }), true);
 });
@@ -825,7 +825,9 @@ function fight({ hp = 20, started = true, hidden = false } = {}) {
   let n = 0;
   const post = async (pf2e, o = {}) => { const m = { id: `M${++n}`, author: { isGM: true }, whisper: [], blind: false, speaker: { scene: "S1", token: "T1" }, content: "", rolls: [], flags: { pf2e }, ...o }; game.messages.contents.push(m); await WA.learnFrom(WA.readCard(m)); return m; };
   const blow = (amount, apps, o = {}) => { const h = g.system.attributes.hp, was = h.value; h.value = Math.max(0, was - amount); return post({ context: { type: "damage-taken", options: [] }, origin: { type: "weapon", uuid: "Actor.pc.Item.w" }, appliedDamage: { uuid: g.uuid, isHealing: false, updates: [{ path: "system.attributes.hp.value", value: was - h.value }] } }, { content: dmgCard(amount, apps), ...o }); };
-  return { g, token, combat, post, blow, card: () => cards()[KEY] };
+  /* the damage roll behind the next blow: [[type, amount], ...] */
+  const roll = (list, o = {}) => post({ context: { type: "damage-roll", messageMode: "public" }, origin: { type: "weapon", uuid: "Actor.pc.Item.w" } }, { rolls: [{ total: list.reduce((s, [, n]) => s + n, 0), instances: list.map(([type, total]) => ({ type, total })) }], speaker: {}, ...o });
+  return { g, token, combat, post, blow, roll, card: () => cards()[KEY] };
 }
 const attackOn = (total, dc = 15) => [{ context: { type: "attack-roll", dc: { slug: "armor", value: dc }, target: { token: "Scene.S1.Token.T1" } } }, { rolls: [{ total }], speaker: {} }];
 t("fights, the hooks: an attack against it, its Strike, its reaction, its save", async () => {
@@ -912,7 +914,7 @@ t("fights, D2: PF2e's card, a resistance taken whole, then in part, then redirec
   const f = fight({ hp: 20 }); f.g.attributes.resistances = [e("physical", 5), e("cold", 5)]; const said = () => SI.seenBits(f.card() ?? newCard({}), "resistances").map(b => b.text).join("; ");
   await f.post({ context: { type: "damage-taken" } }, { content: dmgCard(0, [app("physical", -4)]).replace("takes 0 damage", "takes no damage") }); assert.equal(said(), "Resistance: physical, at least 4");
   await f.blow(3, [app("cold", -5), { category: "immunity", type: "poison", adjustment: 0, redirect: "fire" }]); assert.equal(said(), "Resistance: physical, at least 4", "a redirect on the card");
-  await f.blow(3, [app("physical", -5)]); assert.equal(said(), "Resistance: physical 5"); assert.ok(!JSON.stringify(f.card()).includes("silver"));
+  await f.roll([["slashing", 8]]); await f.blow(3, [app("physical", -5)]); assert.equal(said(), "Resistance: physical 5"); assert.ok(!JSON.stringify(f.card()).includes("silver"));
 });
 t("fights, D2: a lie told after it keeps to what they saw, with no eye", () => {
   const c = newCard({}); c.identified = true; SI.seeIwr(c, "weaknesses", sec("weaknesses").lines[0], 5, true);
@@ -999,24 +1001,29 @@ t("fights, B1: only a window whose card changed draws again, never over an open 
   Object.assign(app, { rendered: true, element: { querySelector: q => (q === "button:active" ? (pressed ? {} : null) : { matches: () => open }) }, render() { drew++; this.drawn = this.cardSig(); } });
   resetSettings({ k: { v: 3 } }); app.drawn = app.cardSig(); open = false;
   app.redrawSoon(); await wait(300); assert.equal(drew, 0, "another card changed");
-  resetSettings({ k: { v: 3, identified: true } }); for (let i = 0; i < 5; i++) app.redrawSoon(); assert.equal(drew, 0); await wait(300); assert.equal(drew, 1);
+  resetSettings({ k: { v: 3, identified: true } }); for (let i = 0; i < 5; i++) app.redrawSoon(); assert.equal(drew, 1); await wait(300); assert.equal(drew, 1);
   open = true; app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 1, "the character list is open"); open = false; pressed = true; await wait(300); assert.equal(drew, 1, "a button is held"); pressed = false; await wait(300); assert.equal(drew, 2);
-  for (let i = 0; i < 5; i++) app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 3);
+  await wait(300); for (let i = 0; i < 5; i++) app.redrawSoon({ force: true }); assert.equal(drew, 3, "R8a: the first at once"); await wait(300); assert.equal(drew, 4, "the rest of the burst once"); await wait(300); assert.equal(drew, 4);
   app.element.querySelector = q => (q === "button:active" ? null : { matches() { throw new Error("no :open"); } }); app.picking = true; assert.equal(app.inHand(), true); app.picking = false; assert.equal(app.inHand(), false);
-  app.rendered = false; app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 3, "closed meanwhile");
+  app.rendered = false; app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 4, "closed meanwhile");
   /* the list: only when a row changed */
   const L = await import("../../scripts/list.mjs"); globalThis.document ??= { querySelector: () => null }; globalThis.window ??= { innerWidth: 1600, innerHeight: 1000 }; foundry.applications.instances ??= new Map(); foundry.applications.api.ApplicationV2.prototype.position = { height: 1 }; resetSettings({ k: { ...newCard({ name: "Wolf" }), identified: true } });
   const l = L.openList(); let rows = 0; Object.assign(l, { rendered: true, render() { rows++; this._renderHTML(); } }); l.render();
   L.refreshList(); assert.equal(rows, 1); resetSettings({ k: { ...newCard({ name: "Wolf" }), identified: true, known: { lore: "all" } } }); L.refreshList(); assert.equal(rows, 2);
 });
-t("fights, B3 and D3: a hidden creature teaches; on another scene Visioner isn't asked", async () => {
-  const f = fight(), get = game.modules.get; let state = "hidden", asked = 0; f.token.parent.tokens = [{ id: "PC", actor: { type: "character", hasPlayerOwner: true } }];
-  game.modules.get = id => (id === "pf2e-visioner" ? { active: true, api: { getVisibility: () => { asked++; return state; } } } : {});
+t("fights, B3 and D5: a hidden creature teaches; where Visioner can't be asked a creature counts as seen, and the console says so once", async () => {
+  const f = fight(), get = game.modules.get, warn = console.warn, said = []; let state = "hidden", asked = 0; f.token.parent.tokens = [{ id: "PC", actor: { type: "character", hasPlayerOwner: true } }];
+  game.modules.get = id => (id === "pf2e-visioner" ? { active: true, api: { getVisibility: () => { asked++; return state; } } } : {}); console.warn = (...a) => { said.push(a.join(" ")); };
+  const again = () => { resetSettings({}); };
   try {
-    globalThis.canvas = { scene: { id: "S2" } }; await f.post(...attackOn(15)); assert.equal(asked, 0); assert.equal(f.card(), undefined);
-    globalThis.canvas = { scene: { id: "S1" } }; state = "unnoticed"; await f.post(...attackOn(15)); assert.equal(f.card(), undefined);
-    state = "hidden"; await f.post(...attackOn(15)); assert.ok(f.card());
-  } finally { game.modules.get = get; globalThis.canvas = null; }
+    globalThis.canvas = { scene: { id: "S1" } }; state = "unnoticed"; await f.post(...attackOn(15)); assert.equal(f.card(), undefined); state = "undetected"; await f.post(...attackOn(15)); assert.equal(f.card(), undefined);
+    state = "hidden"; await f.post(...attackOn(15)); assert.ok(f.card()); assert.equal(said.length, 0);
+    /* off the viewed scene, and with no canvas; never for a token that is hidden or in no fight */
+    asked = 0; state = "undetected"; again(); globalThis.canvas = { scene: { id: "S2" } };
+    f.token.hidden = true; await f.post(...attackOn(15)); assert.equal(f.card(), undefined); f.token.hidden = false; f.combat.started = false; await f.post(...attackOn(15)); assert.equal(f.card(), undefined); f.combat.started = true; assert.equal(said.length, 0);
+    await f.post(...attackOn(15)); assert.ok(f.card()); again(); globalThis.canvas = null; await f.post(...attackOn(15)); assert.ok(f.card());
+    assert.equal(asked, 0); assert.equal(said.length, 1); assert.match(said[0], /Visioner/);
+  } finally { game.modules.get = get; console.warn = warn; globalThis.canvas = null; }
 });
 t("fights, D4: a player's own card teaches only by a check their character made", async () => {
   const player = { id: "u2", isGM: false }, own = f => ({ uuid: `${f.g.uuid}.Item.a1`, type: "action", actor: f.g.uuid });
@@ -1069,6 +1076,64 @@ t("fights, F2: the page check looks at the message mode, the target token and th
   const { chatShapes } = await import("../../scripts/shapes.mjs"), one = pf2e => { game.messages = { contents: [{ content: "", rolls: [{ instances: [] }], flags: { pf2e } }] }; return chatShapes().odd; };
   assert.deepEqual(one({ context: { type: "damage-roll", messageMode: "public", target: { token: "Scene.S1.Token.T1" } }, origin: { uuid: "Actor.a.Item.b" } }), []);
   assert.equal(one({ context: { type: "damage-roll", messageMode: "roll", target: { token: "T1" } }, origin: {} }).length, 3);
+});
+
+/* ---- 0.4.0, review round 2 ---- */
+t("fights, R1: a card written while its window is being drawn is drawn again", async () => {
+  const f = fight(), wait = ms => new Promise(r => { setTimeout(r, ms); }); await f.post(...attackOn(15));
+  const app = Object.assign(Object.create(CARD.CardApp.prototype), { kind: KEY, actor: f.g, picked: null, facts: null, asPlayer: true, rendered: true }); let last = Promise.resolve();
+  app.render = function () { last = last.then(async () => { this.html = await this._renderHTML(); }); return last; };   /* one after another, as Foundry's */
+  const first = app.render(); await null; const all = cards(); SI.addClue(all[KEY], "ac", 17, { lo: 17, hi: 17 }); all[KEY].chars.ash = { name: "Ash", failAt: 0 }; resetSettings(all);
+  await first; assert.match(app.html, /AC 17 or less/); assert.notEqual(app.drawn, app.cardSig()); assert.notEqual(app.lastClockSig, app.clockSig());
+  app.redrawSoon(); await wait(300); await last; assert.match(app.html, />AC 17 <i/); assert.equal(app.drawn, app.cardSig()); assert.equal(app.lastClockSig, app.clockSig());
+  /* the creature itself changed while it was being read: read again the next time */
+  let reads = 0; const at = Object.getOwnPropertyDescriptor(f.g, "attributes"); Object.defineProperty(f.g, "attributes", { configurable: true, get: () => { reads++; return at.value; } });
+  app.stale(); const p = app.render(); await null; await null; app.stale(); await p; const once = reads; assert.ok(once > 0); await app.render(); assert.ok(reads > once, "read again"); const twice = reads; await app.render(); assert.equal(reads, twice);
+});
+t("fights, R1: a card or creature changed while its window first opens is drawn again too", async () => {
+  globalThis.document ??= { querySelector: () => null }; globalThis.window ??= { innerWidth: 1600, innerHeight: 1000 }; foundry.applications.instances ??= new Map();
+  const P = CARD.CardApp.prototype, own = Object.getOwnPropertyDescriptor(P, "render");
+  P.render = function () { this.n = (this.n ?? 0) + 1; return (this.last = (this.last ?? Promise.resolve()).then(async () => { this.html = await this._renderHTML(); this.rendered = true; })); };
+  try {
+    for (const change of ["card", "creature", "nothing"]) {
+      const f = fight(); await f.post(...attackOn(15)); const opening = CARD.openCard({ actor: f.g }); await null; await null;
+      if (change === "card") { const all = cards(); SI.addClue(all[KEY], "ac", 17, { lo: 17, hi: 17 }); resetSettings(all); CARD.refreshCards({ changed: true }); }
+      if (change === "creature") CARD.onActorChanged(f.g);
+      const app = await opening; await app.last; assert.equal(app.n, change === "nothing" ? 1 : 2, change); assert.equal(app.drawn, app.cardSig()); assert.notEqual(app.loreSeen, null); if (change === "card") assert.match(app.html, /AC 17 \(this one\)/);
+      foundry.applications.api.ApplicationV2.prototype._onClose ??= () => {}; app.rendered = false; app._onClose({});
+    }
+  } finally { if (own) Object.defineProperty(P, "render", own); else delete P.render; }
+});
+t("fights, R3: a resistance's number is exact only when the roll shows more got past it", async () => {
+  const e = (type, value) => ({ type, value, label: `${type} ${value}`, applicationLabel: type, typeLabel: type }), app = (type, n) => ({ category: "resistance", type, adjustment: -n, ignored: false });
+  const say = async (list, amount, apps, o) => { const f = fight({ hp: 20 }); f.g.attributes.resistances = [e("fire", 5), e("physical", 5), e("precision", 3), e("cold", 2)]; if (list) await f.roll(list, o); await f.blow(amount, apps); return SI.seenBits(f.card(), "resistances").map(b => b.text).join("; "); };
+  assert.equal(await say([["fire", 9]], 4, [app("fire", 5)]), "Resistance: fire 5");
+  assert.equal(await say([["slashing", 6], ["fire", 5]], 6, [app("fire", 5)]), "Resistance: fire, at least 5", "only the slashing got through");
+  assert.equal(await say([["slashing", 6], ["fire", 7]], 8, [app("fire", 5)]), "Resistance: fire 5", "more fire than that was rolled");
+  assert.equal(await say([["slashing", 9], ["fire", 5]], 4, [app("fire", 5), app("physical", 5)]), "Resistance: fire, at least 5; Resistance: physical 5");
+  assert.equal(await say([["slashing", 9], ["piercing", 5], ["fire", 1]], 10, [app("physical", 5)]), "Resistance: physical, at least 5", "which of the two?");
+  assert.equal(await say([["fire", 18]], 4, [app("fire", 5)]), "Resistance: fire 5", "half of it"); assert.equal(await say([["fire", 10]], 0, [app("fire", 5)]), "Resistance: fire, at least 5", "half of it, all taken");
+  assert.equal(await say(null, 4, [app("fire", 5)]), "Resistance: fire, at least 5", "no roll to see"); assert.equal(await say([["fire", 9]], 4, [app("fire", 5)], { blind: true }), "Resistance: fire, at least 5");
+  assert.equal(await say([["slashing", 9]], 6, [app("precision", 3)]), "Resistance: precision, at least 3", "the roll's card doesn't say how much was precision");
+});
+t("fights, R5: a check whose DC is far from the creature's teaches nothing; flanking and the like still do", async () => {
+  const ac = async dc => { const f = fight(); await f.post(...attackOn(dc, dc)); return f.card() ? SI.clueWords("ac", f.card().clues.ac) : null; };   /* AC 15 now, 17 plain */
+  assert.equal(await ac(15), "AC 17 or less"); assert.equal(await ac(13), "AC 17 or less", "flanked: PF2e puts off-guard on a copy only"); assert.equal(await ac(19), "AC 17 or less", "greater cover");
+  for (const dc of [5, 10, 20, 30]) assert.equal(await ac(dc), null, `DC ${dc}`);
+  const ref = async (dc, live) => { const f = fight(); if (live) f.g.saves.reflex.dc = { value: live }; await f.post({ context: { type: "skill-check", dc: { slug: "reflex", value: dc }, target: { token: "Scene.S1.Token.T1" } } }, { rolls: [{ total: dc }], speaker: {} }); return !!f.card(); };
+  assert.equal(await ref(17), true); assert.equal(await ref(25), false); assert.equal(await ref(25, 25), true, "PF2e's own DC for it");
+});
+t("fights, R7: a Strike or ability of another of the kind, which the lie was never about, doesn't cross it out", () => {
+  const blank = newCard({}); blank.identified = true; const s2 = buildSections({ ...facts, attacks: [...facts.attacks, { name: "Bow", bonus: 9, ranged: true, range: "", traits: [], damage: [{ formula: "1d6", type: "piercing" }], effects: [] }] });
+  const bow = s2.find(x => x.key === "attacks").lines[1].id;
+  let c = CF(blank, "attacks").card; SI.seeAttack(c, bow, { name: "Bow", ranged: true }, [{ type: "piercing" }]); assert.equal(NOW.settleFightLies(c, null, s2), false); SI.seeAttack(c, "k-fangs", { name: "Fangs" }, [{ type: "piercing" }]); assert.equal(NOW.settleFightLies(c, null, s2), true);
+  c = CF(blank, "abilities").card; SI.seeLine(c, "abilities", "a-web"); assert.equal(NOW.settleFightLies(c), false); SI.seeLine(c, "abilities", "a-head-regrowth"); assert.equal(NOW.settleFightLies(c), true);
+  c = CF(blank, "resistances").card; SI.seeIwr(c, "resistances", { id: "r-cold", data: { type: "cold", typeLabel: "cold", value: 5 } }, -5, true); assert.equal(NOW.settleFightLies(c), false); SI.seeIwr(c, "resistances", sec("resistances").lines[0], -5, true); assert.equal(NOW.settleFightLies(c), true);
+});
+t("fights, R8a: the GM's own change is on screen when it is done, a burst running or not", async () => {
+  const f = fight(); await f.post(...attackOn(15)); const app = Object.assign(Object.create(CARD.CardApp.prototype), { kind: KEY, actor: f.g, rendered: true, render() { this.drawn = this.cardSig(); } }); app.drawn = app.cardSig();
+  app.redrawSoon({ force: true });   /* a blow has just drawn it: 250 ms of waiting */
+  await app.gmEdit("show", { sec: "lore" }); assert.equal(cards()[KEY].known.lore, "all"); assert.equal(app.drawn, app.cardSig());
 });
 
 for (const [name, f] of tests) {

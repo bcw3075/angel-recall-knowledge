@@ -4,7 +4,7 @@
 import { ID } from "./ids.mjs";
 import { numbersOf, isTemp } from "./facts.mjs";
 import { learnInFight, offCards } from "./store.mjs";
-import { SAVES, mayTeach, dcKey, checkBound, saveBound, addClue, hpStep, parseApplications, statedNumbers, iwrMatch, iwrLine, isPublic, dealtTypes, provenHit, typesSeen, seeAttack, seeSpell, seeLine, seeIwr } from "./sight.mjs";
+import { SAVES, mayTeach, dcKey, nearDC, checkBound, saveBound, addClue, hpStep, parseApplications, statedNumbers, iwrMatch, iwrLine, isPublic, dealtTypes, provenHit, gotPast, typesSeen, seeAttack, seeSpell, seeLine, seeIwr } from "./sight.mjs";
 
 const TOOLBELT = "pf2e-toolbelt", VISIONER = "pf2e-visioner";
 const warn = text => { console.warn(`${ID} | ${text}`); };
@@ -17,14 +17,20 @@ const speakerToken = m => (m.speaker?.scene && m.speaker?.token ? game.scenes.ge
 /* a fight is found by its combatants: one started the usual way is linked to no scene (traps) */
 const fightOf = token => game.combats.find(c => c.started && c.combatants.some(x => x.tokenId === token.id && x.sceneId === token.parent?.id)) ?? null;
 /* With PF2e Visioner on: does one of the party's characters see it, or at least know where it is (hidden)? No character's token on the scene, or
- * no answer: yes. It answers "observed" for any token off the scene this page is viewing, so there nothing is learned (D3). */
+ * no answer: yes. It only knows the scene this page is viewing (it answers "observed" for any other token), so elsewhere it isn't asked and the
+ * creature counts as seen too: else a GM's page on another scene would switch the feature off without a word (D5). */
+let toldBlind = false;
 function perceived(token) {
   const api = active(VISIONER) ? game.modules.get(VISIONER).api : null;
   if (typeof api?.getVisibility !== "function") return true;
-  if (token.parent?.id !== canvas?.scene?.id) return false;
   const party = new Set((game.actors.party?.members ?? []).map(a => a?.id));
   const eyes = [...(token.parent?.tokens ?? [])].filter(t => t.actor?.type === "character" && (party.size ? party.has(t.actor.id) : t.actor.hasPlayerOwner));
   if (!eyes.length) return true;
+  if (token.parent?.id !== canvas?.scene?.id || canvas.ready === false) {
+    if (!toldBlind) warn(`PF2e Visioner can't be asked about the scene "${token.parent?.name ?? token.parent?.id}", which this page isn't viewing: its creatures count as seen (said once)`);
+    toldBlind = true;
+    return true;
+  }
   try { return eyes.some(t => { const s = api.getVisibility(t.id, token.id); return !s || ["observed", "concealed", "hidden"].includes(s); }); } catch { return true; }
 }
 /* Who may teach (D4): a creature's own cards and its damage only from a GM's page, which is where they are made; a check against it from the
@@ -38,9 +44,9 @@ function teaches(token, message, trusted = byGM(message)) {
   const actor = token?.actor;
   if (!actor || actor.type !== "npc") return false;
   return mayTeach({
-    trusted, on: setting(ID, "fights"), type: actor.type, inFight: fightOf(token), hidden: token.hidden, offCards: offCards(actor), perceived: perceived(token),
+    trusted, on: setting(ID, "fights"), type: actor.type, inFight: fightOf(token), hidden: token.hidden, offCards: offCards(actor),
     message: { whisper: message.whisper ?? [], blind: message.blind, mode: message.flags?.pf2e?.context?.messageMode ?? null },
-  });
+  }) && perceived(token);   /* last: it may say something in the console */
 }
 
 /* ---- the kinds of card; each answers a list of { token, learn, hit? } ---- */
@@ -51,11 +57,17 @@ function ownItem(token, f) {
 }
 const lineOf = (sections, sec, item) => sections.find(s => s.key === sec)?.lines.find(l => l.item === item) ?? null;
 
+/* the DC a check against it has right now, conditions and all */
+function liveDC(actor, key) {
+  if (key === "ac") return Number(actor.system.attributes?.ac?.value ?? NaN);
+  const save = actor.saves?.[key];
+  return Number(save?.dc?.value ?? (save?.mod ?? NaN) + 10);
+}
 /* a check against its AC or a save DC (F-4, F-5) */
 function fromCheck(message, ctx) {
   const key = dcKey(ctx.dc?.slug), token = key && ctx.type !== "saving-throw" ? tokenAt(ctx.target?.token) : null;
   /* PF2e's "show results" off: the table doesn't see whether it hit */
-  if (!token || game.pf2e?.settings?.metagame?.results === false || !teaches(token, message, byRoller(message))) return [];
+  if (!token || game.pf2e?.settings?.metagame?.results === false || !teaches(token, message, byRoller(message)) || !nearDC(Number(ctx.dc.value), liveDC(token.actor, key))) return [];
   const n = numbersOf(token.actor), plain = key === "ac" ? n.ac : n.saves[key];
   const bound = checkBound({ key, total: message.rolls?.[0]?.total, dc: Number(ctx.dc.value), plain });
   return bound ? [{ token, learn: card => addClue(card, key, plain, bound, warn) }] : [];
@@ -147,12 +159,13 @@ function fromDamage(message, f, ctx) {
   if (healing) return [out];
   const applied = parseApplications(content), attrs = actor.attributes ?? {};
   /* a redirect (an attack that goes for the lesser resistance) leaves the resistances' names and numbers unsure on the whole card */
-  const turned = applied.some(a => a.redirect), through = amount > 0 || (said.length === 1 && said[0] > 0);
-  const matched = applied.map(a => ({ ...iwrMatch(a, attrs), by: a.adjustment })).filter(m => m.key && !(turned && m.key === "resistances")).map(({ key, entry, by }) => ({ key, by, entry: { type: entry.type, label: entry.label } }));
-  if (matched.length) out.learn = (card, sections) => matched.reduce((any, m) => { const l = iwrLine(sections, m); return (l && seeIwr(card, l.sec, l.line, m.by, through)) || any; }, false);
+  const turned = applied.some(a => a.redirect), rolls = rollsBehind(message, f.origin?.uuid);
+  const matched = applied.map(a => ({ ...iwrMatch(a, attrs), app: a })).filter(m => m.key && !(turned && m.key === "resistances"))
+    .map(({ key, entry, app }) => ({ key, by: app.adjustment, through: key === "resistances" && gotPast({ amount, applications: applied }, rolls, app, entry.type), entry: { type: entry.type, label: entry.label } }));
+  if (matched.length) out.learn = (card, sections) => matched.reduce((any, m) => { const l = iwrLine(sections, m); return (l && seeIwr(card, l.sec, l.line, m.by, m.through)) || any; }, false);
   if (amount > 0 && game.pf2e?.settings?.iwr) {
     const sure = f.origin?.type === "condition" ? (ctx.options ?? []).map(o => /^damage:type:(.+)$/.exec(o)?.[1]).filter(Boolean) : [];
-    out.hit = sure.length ? dealtTypes({ amount, applications: applied, sure }) : provenHit({ amount, applications: applied }, rollsBehind(message, f.origin?.uuid));
+    out.hit = sure.length ? dealtTypes({ amount, applications: applied, sure }) : provenHit({ amount, applications: applied }, rolls);
   }
   return [out];
 }

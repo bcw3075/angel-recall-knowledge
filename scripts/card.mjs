@@ -44,7 +44,7 @@ export function onActorChanged(actor, { deleted = false } = {}) {
   listTimer = setTimeout(refreshList, 300);
   for (const app of apps.values()) {
     if (!sameCreature(app.actor, actor)) continue;
-    app.facts = null;
+    app.stale();
     if (deleted && (app.actor === actor || baseActorOf(app.actor)?.id === actor.id)) { app.actor = null; app.token = null; }
     if (app.actor && !game.user.isGM && offCards(app.actor)) { app.close(); continue; }
     app.redrawSoon({ force: true, follow: true });
@@ -62,11 +62,12 @@ export async function openCard({ token = null, actor = null, roller = null, stat
 async function showApp({ kind, actor, token = null, roller = null, statistic = null, follows = false }) {   /* "What we know" and the chat button name the card itself: it doesn't follow */
   let app = apps.get(kind);
   if (!app) { app = new CardApp({ kind, actor, token }); apps.set(kind, app); }
-  else { app.actor = actor; app.token = token; app.facts = null; }
+  else { app.actor = actor; app.token = token; app.stale(); }
   app.follows = follows;
   if (roller) app.charId = roller.id;
   if (statistic) app.choice = `skill:${statistic}`;
   await app.render({ force: true });
+  app.redrawSoon({ force: !!app.actor && app.loreSeen === null });   /* the card, or the creature, changed while it was opening: nothing redraws a window that isn't up yet (R1) */
   app.bringToFront?.();
   return app;
 }
@@ -136,23 +137,26 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
 
   static DEFAULT_OPTIONS = { classes: [`${ID}-card`], window: { title: "Recall Knowledge", icon: "fa-solid fa-brain", resizable: true }, position: { width: 560, height: 640 } };
 
-  /* Every redraw nobody at this window asked for comes through here (0.4.0): a burst of changes (a blow on six creatures, a turn's start) draws
-   * once, and never while the character list is open or a button is held down, which a redraw would close or swallow. `force`: draw even when
-   * the card itself is as last drawn; `follow`: its creature changed, so it may use another card now. */
+  /* Every redraw nobody at this window asked for comes through here (0.4.0): the first change draws at once, and what follows within
+   * REDRAW_MS of it (a burst: a blow on six creatures, a turn's start) draws once at the end; never while the character list is open or a
+   * button is held down, which a redraw would close or swallow. `force`: draw even when the card itself is as last drawn; `follow`: its
+   * creature changed, so it may use another card now. */
   redrawSoon({ force = false, follow = false } = {}) {
     this.wants = { force: force || !!this.wants?.force, follow: follow || !!this.wants?.follow };
-    this.redrawTimer ??= setTimeout(() => { this.redrawTimer = null; this.redrawNow(); }, REDRAW_MS);
+    if (!this.redrawTimer) this.redrawNow();
   }
+  redrawLater() { this.redrawTimer ??= setTimeout(() => { this.redrawTimer = null; if (this.wants) this.redrawNow(); }, REDRAW_MS); }
   redrawNow() {
     if (!this.rendered) { this.wants = null; return; }
-    if (this.inHand()) { this.redrawSoon(); return; }
+    if (this.inHand()) { this.wants ??= {}; this.redrawLater(); return; }
     const { force, follow } = this.wants ?? {};
     this.wants = null;
     if (!force && this.drawn === this.cardSig()) return;
+    this.redrawLater();
     if (!follow || this.busy) { this.render(); return; }   /* a roll or a Lore question is out: it moves when that ends */
     this.follow().then(stay => { if (stay) this.render(); }).catch(e => console.error(`${ID} |`, e));
   }
-  cardSig() { return JSON.stringify(cardOf(this.kind) ?? null); }
+  cardSig() { return JSON.stringify(cardOf(this.kind)); }
   /* the character list is open, or a button is being pressed. A browser that can't say whether a list is open: from the press that opens it
    * until a choice is made or it loses the focus */
   inHand() {
@@ -166,8 +170,12 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
   /* drawn from what the card kept: its creature's sheet can't be read on this page (RK-3) */
   get asSeen() { return !this.actor; }
 
+  /* its creature changed: read it again. A reading already under way may be of the creature as it was (`reads`), so it isn't kept past its own drawing */
+  stale() { this.facts = null; this.reads = (this.reads ?? 0) + 1; }
+
   async _renderHTML() {
-    const card = cardOf(this.kind) ?? newCard({ name: this.actor?.name });
+    /* `sig` is the card this draws: it may be written again while the creature is read (R1) */
+    const kept = cardOf(this.kind), sig = JSON.stringify(kept), card = kept ?? newCard({ name: this.actor?.name }), reads = this.reads;
     if (!this.actor) this.actor = await actorForCard(card, this.kind);
     if (!this.actor) {
       this.facts = { name: card.name, head: card.head };
@@ -177,10 +185,10 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
       this.facts = await readFacts(this.actor, { lore: card.lore });
       this.facts.head = headOf(this.facts);
       this.sections = buildSections(this.facts);
-      this.loreSeen = card.lore ?? "";
+      this.loreSeen = this.reads === reads ? card.lore ?? "" : null;
     }
-    this.lastClockSig = this.clockSig();
-    this.drawn = this.cardSig();
+    this.lastClockSig = this.clockSig(card);
+    this.drawn = sig;
     return `<div class="rk-wrap">${this.cardHTML(card)}${this.footHTML(card)}</div>`;
   }
 
@@ -430,8 +438,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
   /* the token it was opened for while that token still exists, else the actor */
   targetUuid() { return this.actor ? (this.token && fromUuidSync(this.token.uuid, { strict: false }) ? this.token.uuid : null) ?? refOf(this.actor) : null; }
   actorFlag(f) { return baseActorOf(this.actor)?.getFlag?.(ID, f); }
-  clockSig() {
-    const card = cardOf(this.kind);
+  clockSig(card = cardOf(this.kind)) {
     const now = game.time.worldTime;
     return JSON.stringify(Object.keys(card?.chars ?? {}).map(k => { const s = charState(card, k, now); return [k, s.resting ? minutes(s.restLeft) : 0, s.step]; }));
   }
@@ -450,6 +457,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     }
     if (!(await this.follow())) return;
     await gmRequest({ op, kind: this.kind, key: data.key, sec: data.sec, targetUuid: this.targetUuid(), img: this.img() });
+    this.redrawNow();   /* what the GM just did shows at once, also in the middle of a burst (R8a) */
   }
   /* a window opened for a creature (not for a card from "What we know") stays with the creature: renamed before its card's first use, it has
    * another card now, and the window moves there. False: it moved, and nothing was changed on the old one (0.2.2). */
