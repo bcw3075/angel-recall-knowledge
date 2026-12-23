@@ -1296,7 +1296,7 @@ t("0.4.1: a window steps off a corner within 12 pixels", () => {
 t("0.4.1, live: two questions of different widths, both in the middle: the second steps down", () => {
   const was = { inst: foundry.applications.instances, w: globalThis.window.innerWidth, h: globalThis.window.innerHeight }; let at = null;
   Object.assign(globalThis.window, { innerWidth: 1600, innerHeight: 1000 });
-  const wide = { rendered: true, position: { left: 498, top: 405, width: 604, height: 190 } };
+  const wide = { rendered: true, position: { left: 498, top: 405, width: "auto", height: "auto" }, element: { offsetWidth: 604, offsetHeight: 190 } };   /* as Foundry keeps it (live, 2026-12-23) */
   foundry.applications.instances = new Map([["a", wide]]);
   stepAside({ element: { offsetWidth: 538, offsetHeight: 190 }, position: { left: 531, top: 405 }, setPosition: p => { at = p; } });
   assert.deepEqual(at, { left: 567, top: 441 });

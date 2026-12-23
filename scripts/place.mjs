@@ -29,7 +29,8 @@ export function openingPlace(key, first) {
   return freeSpot({ ...first, ...saved }, taken(), { width: window.innerWidth, height: window.innerHeight });
 }
 /* where the other open windows are; Foundry's older ones (many of PF2e's) are in `ui.windows` */
-const taken = self => [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})].filter(a => a !== self && a.rendered && a.hasFrame !== false).map(a => a.position);
+const openWindows = self => [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})].filter(a => a !== self && a.rendered && a.hasFrame !== false);
+const taken = self => openWindows(self).map(a => a.position);
 
 /* A question Foundry has put in the middle of the screen steps off another window's corner too: two players' Lore questions opened exactly
  * over each other. Two of different widths share their middle, not their corner, so the middle is what counts (0.4.1). Its measured size:
@@ -37,7 +38,11 @@ const taken = self => [...foundry.applications.instances.values(), ...Object.val
 export function stepAside(app) {
   const el = app.element, width = el.offsetWidth, height = el.offsetHeight, view = { width: window.innerWidth, height: window.innerHeight };
   const at = { left: app.position.left ?? (view.width - width) / 2, top: app.position.top ?? (view.height - height) / 2 };
-  const others = taken(app).flatMap(p => [p, { left: p.left + (p.width - width) / 2, top: p.top + (p.height - height) / 2 }]);
+  /* a question's own position says "auto" for both sizes: measured, too */
+  const others = openWindows(app).flatMap(a => {
+    const p = a.position, box = a.element?.[0] ?? a.element, w = Number(p.width) || box?.offsetWidth || width, h = Number(p.height) || box?.offsetHeight || height;
+    return [p, { left: p.left + (w - width) / 2, top: p.top + (h - height) / 2 }];
+  });
   const { left, top } = freeSpot({ ...at, width, height }, others, view);
   if (left !== at.left || top !== at.top) app.setPosition({ left, top });
 }
