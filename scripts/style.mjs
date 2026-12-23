@@ -21,10 +21,11 @@ const CSS = `
 .${ID}-card .rk-sec { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; border-inline-start: 3px solid transparent; border-bottom: 1px solid var(--rk-line); cursor: var(--cursor-pointer); }
 .${ID}-card .rk-sec:last-child { border-bottom: 0; }
 .${ID}-card, .${ID}-list { --rk-line: color-mix(in srgb, var(--color-text-subtle) 35%, transparent); --rk-tint: color-mix(in srgb, var(--color-text-primary) 8%, transparent); }
-.${ID}-card .rk-sec:hover { background: var(--rk-tint); }
+.${ID}-card .rk-sec:not(.rk-plain):hover { background: var(--rk-tint); }
 .${ID}-card .rk-sec.rk-picked { background: var(--rk-tint); border-inline-start-color: var(--color-warm-1); }
 .${ID}-card .rk-sec-head { display: flex; align-items: baseline; gap: 0.5rem; }
 .${ID}-card .rk-ask { all: unset; cursor: var(--cursor-pointer); flex: 1 1 auto; min-width: 0; border-radius: 4px; }
+.${ID}-card .rk-plain, .${ID}-card .rk-plain .rk-ask { cursor: auto; }
 .${ID}-card .rk-ask:focus-visible { outline: 2px solid var(--color-warm-1); outline-offset: 2px; }
 .${ID}-card .rk-sec-name { font-weight: bold; color: var(--color-text-emphatic); }
 .${ID}-card .rk-sec-what { margin-inline-start: 0.5rem; font-weight: normal; color: var(--color-form-hint); }

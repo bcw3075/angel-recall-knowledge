@@ -47,7 +47,8 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - Assurance sends no roll: the GM's page works the total out itself.
 - Only creatures (`npc` actors) get a card; hazards are a later slice (Fable pass: the facts for them aren't read yet). An enemy built as a character (`character` actor) gets none.
 - The GM's page accepts a player's try only about a creature the player can see (a token that isn't hidden, on the scene that player is looking at: 0.2.0) or one whose card the party already has (opened from "What we know"), and takes the card's picture from the token itself, never from the player's message (0.1.0 review).
-- A reply to a page's request counts only from the active GM's page (0.2.0), as the Lore ruling's already did.
+- A reply to a page's request counts only from the GM it was sent to (0.4.0: also when another GM has become the active one meanwhile; before, only from the active GM's page, 0.2.0). The Lore ruling's still counts only from the active GM's.
+- "Cross the lie out" and "Remove the crossed-out lines" are two edits (`crossLie`, `removeLie`; 0.4.0), so either one sent twice does nothing more.
 - The GM's page reads the creature before the one write queue, without enriching its descriptions (0.2.0, RK-18: a try needs the line ids, the text and the numbers), and records on the card what the party now knows in words (`recordSeen`).
 - **Which creature a shared card is named after** (0.2.0, RK-12): the one it already names, while that one still exists, unless the new one is the plain creature (no elite or weak, named exactly as its compendium entry) and the old one isn't; the same world actor always updates. Before, every try took the last creature's name and picture.
 - GM edits (`handleEdit`) make a missing card in the same write (one write, not two), Forget never makes one, and every edit records the party's knowledge in words when the creature can be read (0.2.0, RK-13).

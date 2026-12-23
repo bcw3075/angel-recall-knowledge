@@ -1155,6 +1155,122 @@ t("fights, R8a: the GM's own change is on screen when it is done, a burst runnin
   await app.gmEdit("show", { sec: "lore" }); assert.equal(cards()[KEY].known.lore, "all"); assert.equal(app.drawn, app.cardSig());
 });
 
+/* ---- 0.4.0, the whole-module review ---- */
+const NS = "angel-recall-knowledge", STORE = await import("../../scripts/store.mjs"), later = ms => new Promise(r => { setTimeout(r, ms); });
+const onlyActors = async (f, ...keep) => { const was = [...actors]; actors.clear(); for (const a of keep) actors.set(a.id, a); try { await f(); } finally { actors.clear(); for (const [k, v] of was) actors.set(k, v); } };
+/* a window as if on screen, kept in card.mjs's own list of open ones */
+async function openWindow(open) {
+  globalThis.document ??= { querySelector: () => null }; globalThis.window ??= { innerWidth: 1600, innerHeight: 1000 }; foundry.applications.instances ??= new Map();
+  const P = CARD.CardApp.prototype, app = await open(); app.rendered = true; app.drawn = null; app.draws = 0; app.closed = 0;
+  app.html = await app._renderHTML();
+  app.render = async function () { this.draws++; this.html = await this._renderHTML(); };
+  app.close = async function () { this.closed++; this.rendered = false; foundry.applications.api.ApplicationV2.prototype._onClose ??= () => {}; P._onClose.call(this, {}); };
+  return app;
+}
+t("whole review, 1: a shared card isn't drawn from, or worded by, a creature that has its own card now", async () => {
+  const plainOne = goblin("p1g", "Goblin Warrior"), w = goblin("w1", "Goblin Warrior"); uuids.set(SRC, plainOne); plainOne.name = "Goblin Warrior";
+  await onlyActors(async () => {
+    const card = { ...newCard({ name: "Goblin Warrior", ref: w.uuid }), src: SRC };
+    assert.equal((await CARD.actorForCard(card, KEY)).id, "w1", "while it shares the card");
+    await w.update({ [`flags.${NS}.kind`]: "own" }); w.name = "Lord Vex"; w.system.attributes = { ac: { value: 40 }, hp: { value: 300, max: 300 } };
+    assert.equal((await CARD.actorForCard(card, KEY)).id, "p1g", "the compendium entry"); assert.equal(await CARD.actorForCard({ ...card, src: "" }, KEY), null);
+    /* a GM's Show with no window's creature named: the entry's words, not Lord Vex's */
+    resetSettings({ [KEY]: card }); assert.equal((await handleEdit({ op: "show", kind: KEY, sec: "defences" })).ok, true); assert.ok(!JSON.stringify(cards()[KEY].seen).includes("AC 40"));
+    /* a try on another goblin names the card: the old one has no say any more */
+    const g = goblin("w2", "Goblin Warrior B"), ash = fakeActor({ id: "ash1", name: "Ash", type: "character", skills: { nature: { label: "Nature", mod: 5, rank: 1, slug: "nature" } } }); uuids.set(ash.uuid, ash);
+    resetSettings({ [KEY]: card }); assert.equal((await handleAttempt({ targetUuid: g.uuid, actorUuid: ash.uuid, section: "defences", statistic: "nature", total: 15, nat: 10 }, game.user)).ok, true);
+    assert.equal(cards()[KEY].ref, g.uuid); assert.equal(cards()[KEY].name, "Goblin Warrior B"); assert.ok(!JSON.stringify(cards()[KEY].seen).includes("AC 40"));
+  }, w);
+  uuids.set(SRC, { name: "Goblin Warrior" });
+});
+t("whole review, 1: the card a creature leaves moves to another of its kind, or names nobody; its own card gets it back", async () => {
+  uuids.set(SRC, { name: "Goblin Warrior" }); const w = goblin("w1", "Goblin Warrior"), g = goblin("w2", "Goblin Warrior B"), own = "Actor_w1";
+  await onlyActors(async () => {
+    resetSettings({ [KEY]: { ...newCard({ name: "Goblin Warrior", ref: w.uuid }), src: SRC, identified: true } }); written.length = 0;
+    await STORE.onKindChanged(w); assert.equal(written.length, 0, "still its card: nothing to write");
+    await w.update({ [`flags.${NS}.kind`]: "own" }); await STORE.onKindChanged(w); assert.equal(cards()[KEY].ref, g.uuid);
+    actors.delete("w2"); const all = cards(); all[KEY].ref = w.uuid; all[own] = { ...newCard({ name: "Lord Vex", ref: w.uuid }), src: SRC }; resetSettings(all);
+    await STORE.onKindChanged(w); assert.equal(cards()[KEY].ref, ""); assert.equal(cards()[own].ref, w.uuid);
+    await w.update({ [`flags.${NS}.kind`]: SRC }); await STORE.onKindChanged(w); assert.equal(cards()[own].ref, "");
+    await w.update({ [`flags.${NS}.kind`]: "own" }); await STORE.onKindChanged(w); assert.equal(cards()[own].ref, w.uuid, "own, shared, own again");
+    /* a card that still named it when it was deleted doesn't get its words */
+    const c = cards(); c[KEY].ref = w.uuid; c[KEY].known.defences = "all"; resetSettings(c); await onActorDeleted(w); assert.equal(cards()[KEY].ref, ""); assert.equal(cards()[KEY].seen?.defences?.length ?? 0, 0);
+  }, w, g);
+});
+t("whole review, 1: a card open from What we know lets go of the creature, and shows what the party learned", async () => {
+  uuids.set(SRC, { name: "Goblin Warrior" }); const w = goblin("w1", "Goblin Warrior");
+  await onlyActors(async () => {
+    const card = { ...newCard({ name: "Goblin Warrior", ref: w.uuid }), src: "", identified: true, known: { defences: "all" } }; recordSeen(card, S); resetSettings({ [KEY]: card });
+    await w.update({ [`flags.${NS}.kind`]: SRC }); const app = await openWindow(() => CARD.openKind(KEY)); assert.equal(app.actor, w);
+    await w.update({ [`flags.${NS}.kind`]: "own" }); CARD.onActorChanged(w); await later(350);
+    assert.equal(app.actor, null); assert.equal(app.closed, 0); assert.match(app.html, /no longer here/); assert.match(app.html, /AC 23/); await app.close();
+  }, w);
+});
+t("whole review, 2: crossing a lie out and removing it are two edits, and each one twice is the same as once", async () => {
+  const K = "K", edit = (op, o = {}) => handleEdit({ op, kind: K, sec: "weaknesses", ...o }), lie = () => cards()[K].lies.weaknesses;
+  resetSettings({ K: { ...newCard({ name: "Gone" }), lies: { weaknesses: { lines: [{ text: "Weakness: cold 5" }], by: "Bo", wrong: false } }, chars: { a: { name: "Ash", crit: true, failAt: 0, tries: 2, lastAt: 0 } } } });
+  assert.equal((await edit("removeLie")).ok, true); assert.equal(lie().wrong, false, "a lie still believed isn't removed");
+  for (let i = 0; i < 2; i++) { assert.equal((await edit("crossLie")).ok, true); assert.equal(lie().wrong, true); }
+  for (let i = 0; i < 2; i++) { assert.equal((await edit("removeLie")).ok, true); assert.equal(lie(), undefined); }
+  assert.equal((await edit("clearLie")).ok, false);
+  /* Unlock twice: the harder DC stays */
+  for (let i = 0; i < 2; i++) { assert.equal((await edit("unlock", { key: "a" })).ok, true); assert.deepEqual(cards()[K].chars.a, { name: "Ash", tries: 2, lastAt: 0 }); }
+});
+t("whole review, 3: the asking bar follows the asking character and the party", async () => {
+  const w = goblin("w1", "Goblin Warrior"), nature = { label: "Nature", mod: 4, rank: 1, slug: "nature" }, pc = (id, name) => fakeActor({ id, name, type: "character", isOwner: true, skills: { nature }, itemTypes: { feat: [] } }), ash = pc("ash1", "Ash"), bo = pc("bo1", "Bo");
+  await onlyActors(async () => {
+    resetSettings({}); game.actors.party = { members: [ash] }; const app = await openWindow(() => CARD.openCard({ actor: w })); app.picked = "defences"; app.html = await app._renderHTML();
+    assert.match(app.html, /Uncertain/);   /* +4 against DC 15 needs an 11; a 10 is where Confident starts */
+    CARD.onActorChanged(ash); await later(350); assert.equal(app.draws, 0, "nothing the bar shows changed");
+    nature.mod = 5; CARD.onActorChanged(ash); await later(350); assert.equal(app.draws, 1); assert.match(app.html, /Confident/);
+    game.actors.party.members.push(bo); CARD.onActorChanged(fakeActor({ id: "party", name: "Party", type: "party" })); await later(350); assert.equal(app.draws, 2); assert.match(app.html, /<option value="bo1"/);
+    bo.name = "Bodil"; CARD.onActorChanged(bo); await later(350); assert.equal(app.draws, 3); assert.match(app.html, /Bodil/);
+    await later(600); assert.equal(app.draws, 3, "and then it is quiet"); await app.close();
+  }, w, ash, bo).finally(() => { game.actors.party = null; });
+});
+t("whole review, 4: a window with neither card nor creature closes; one with a card stays", async () => {
+  for (const known of [false, true]) {
+    const w = goblin("w1", "Goblin Warrior");
+    await onlyActors(async () => {
+      resetSettings(known ? { [KEY]: { ...newCard({ name: "Goblin Warrior", ref: w.uuid }), src: "" } } : {}); uuids.set(SRC, { name: "Goblin Warrior" });
+      const app = await openWindow(() => CARD.openCard({ actor: w })); actors.delete("w1"); uuids.delete(w.uuid); CARD.onActorChanged(w, { deleted: true }); await later(350);
+      assert.equal(app.closed, known ? 0 : 1); if (known) { assert.match(app.html, /no longer here/); await app.close(); } assert.ok(!CARD.openCards().includes(app));
+    }, w);
+  }
+});
+t("whole review, 5: Lore typed while a save is on its way stays; the box keeps its scroll and height", async () => {
+  const w = goblin("w1", "Goblin Warrior"), save = async more => {
+    resetSettings({}); const app = Object.assign(Object.create(CARD.CardApp.prototype), { kind: KEY, actor: w, loreDirty: true, loreDraft: "One.", render() {} }), p = app.saveLore("One."); if (more) app.loreDraft = "One.\nTwo."; await p; assert.equal(cards()[KEY].lore, "One."); return [app.loreDirty, app.loreDraft];
+  };
+  assert.deepEqual(await save(false), [false, null]); assert.deepEqual(await save(true), [true, "One.\nTwo."]);
+  const box = (o = {}) => ({ value: "", scrollTop: 0, style: { height: "" }, addEventListener() {}, ...o }), app = Object.assign(Object.create(CARD.CardApp.prototype), { kind: KEY, actor: w, wire() {} }), was = globalThis.document;
+  const redraw = (from, to) => { let drawn = false; app._replaceHTML("", { querySelector: q => (q === "textarea[data-lore]" ? (drawn ? to : from) : null), querySelectorAll: () => [], contains: () => false, set innerHTML(h) { drawn = true; } }); return to; };
+  globalThis.document = { ...was, activeElement: null };
+  try { const b = redraw(box({ scrollTop: 40, style: { height: "300px" } }), box()); assert.deepEqual([b.scrollTop, b.style.height], [40, "300px"]); redraw(b, null); const c = redraw(null, box()); assert.deepEqual([c.scrollTop, c.style.height], [40, "300px"], "and through the players' view"); } finally { globalThis.document = was; }
+});
+t("whole review, 6: the GM who was asked is heard after another became the active one, and so is the one active now; nobody else is", async () => {
+  const on = game.socket.on, emit = game.socket.emit, users = game.users; let hear, asked; game.socket.on = (_, f) => { hear = f; }; game.socket.emit = (_, m) => { asked = m; };
+  const people = { g2: { id: "g2", isGM: true }, g3: { id: "g3", isGM: true }, g4: { id: "g4", isGM: true }, p1: { id: "p1", isGM: false } };
+  try {
+    STORE.registerSocket(); game.users = { ...users, get: id => people[id] ?? null, activeGM: { id: "g2", isSelf: false } };
+    let got = null; const p = STORE.request("edit", {}, 200).then(r => { got = r; }), reply = (from, o = {}) => hear({ type: "reply", requestId: asked.requestId, userId: game.user.id, result: { ok: true, from }, ...o }, from);
+    game.users.activeGM = { id: "g3", isSelf: false };
+    for (const [from, o] of [["g4"], ["p1"], ["g2", { userId: "p1" }], ["g2", { requestId: "another" }], ["g3", { requestId: "another" }]]) { await reply(from, o); await later(0); assert.equal(got, null, from); }
+    await reply("g2"); await p; assert.deepEqual(got, { ok: true, from: "g2" }); await reply("g2", { result: { ok: false } }); assert.equal(got.ok, true, "once");
+    /* one who is no GM any more isn't heard: the wait runs out */
+    game.users.activeGM = { id: "g2", isSelf: false }; people.g2.isGM = false; const q = STORE.request("edit", {}, 30); await reply("g2"); assert.match((await q).text, /didn't answer/);
+    /* the GM active now, who did the work after the asked one left, is heard */
+    people.g2.isGM = true; got = null; const r = STORE.request("edit", {}, 200).then(x => { got = x; }); game.users.activeGM = { id: "g3", isSelf: false }; await reply("g3"); await r; assert.deepEqual(got, { ok: true, from: "g3" });
+  } finally { game.socket.on = on; game.socket.emit = emit; game.users = users; }
+});
+t("whole review, 7: with no sheet a section's name is plain words", () => {
+  const c = newCard({ name: "Hydra" });
+  for (const asPlayer of [true, false]) {
+    const d = drawing(S, null); d.asPlayer = asPlayer; const draw = x => (asPlayer ? x.playerSection(c, sec("defences")) : x.gmSection(c, sec("defences")));
+    assert.ok(!/data-ask|Ask about/.test(draw(d))); assert.match(draw(d), /Defences/); const e = drawing(); e.asPlayer = asPlayer; assert.match(draw(e), /<button[^>]*data-ask="defences"[^>]*aria-label="Ask about Defences/);
+  }
+});
+
 for (const [name, f] of tests) {
   try { await f(); n++; } catch (e) { failed.push(name); console.error(`FAIL: ${name}\n`, e); }
 }

@@ -56,6 +56,12 @@ The card window: the creature's whole stat block, every section the party hasn't
 - A GM with no party members asks with any character a player owns (0.2.0, RK-11).
 - GM tool clicks go through one `gmRequest`: a refusal, no answer or an error says so on screen (0.2.0, RK-13).
 - Text from a creature (its notes, sense and language details) is turned into plain text by parsing (`DOMParser`), never by putting it into a live element (0.2.0).
+- **A shared card belongs to the creatures that use it** (0.4.0): its world actor (`ref`) counts only while that actor still uses the card (`refActor`, one test for drawing, edits and names). When a creature moves to another card ("Give it its own card", a rename before first use), the card it left names another world actor of its kind, else nobody, and is drawn from its compendium entry or from what the party learned; a card it comes back to that has nothing to be drawn from gets it again (`onKindChanged`, the active GM's page).
+- **The asking bar follows the characters** (0.4.0): when an actor changes, a window whose bar would read differently now (skills, names, who can ask) draws again, 300 ms after the last change (`refreshAsking`).
+- A window with neither a card nor a creature (deleted before anyone learned anything, or its card forgotten after) closes (0.4.0).
+- Lore typed while "Save the Lore" is on its way stays unsaved in the box, and the box keeps its scroll and dragged height through a redraw (0.4.0).
+- With the creature's sheet gone a section's name is plain words, not a button (0.4.0).
+- The second click of a double-click on a GM button does nothing: the redraw may have put another button under the mouse (0.4.0).
 - **A creature's sheet gone, the GM's view** (0.2.2, seen live): the lines the party hadn't learned aren't kept, so each section says how many went with the sheet (`lostLines`) instead of "Nothing notable".
 
 ## Checks
@@ -82,6 +88,7 @@ The card window: the creature's whole stat block, every section the party hasn't
 - (cd-22) {live} 0.3.0: Show and Hide on a section, one press each; a picked section near the bottom stays in sight; "Forget this card" names the creature, and Keep it changes nothing.
 - (cd-23) {unit} 0.3.0: no colour or text size of the module's own; the free spot for a window (the unit tests).
 - (cd-24) {live} {player} 0.4.0: the eye mark, "Seen in a fight" in words under Test Player's card, "Partly seen" and the GM's "The party saw" lines, readable in both themes, as GM and as Test Player.
+- (cd-25) {live} 0.4.0: give an already-met creature its own card; the shared card, opened from "What we know", still shows the shared kind, not that creature.
 - (cd-15) {unit} 0.2.1: slots, rituals, notes, empty DCs, DCs in texts (the unit tests); `tools/test/packs.mjs` runs every creature of PF2e's packs through the card.
 
 ## Traps

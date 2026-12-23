@@ -7,7 +7,7 @@ import { buildSections, SECTIONS, SECTION_KEYS, sectionName, sectionHint } from 
 import { newCard, charState, sectionView, partyState, seenSections, lostLines, activeLie, lineKnown, likelihood, dcFor, stepWord, REST_SECONDS } from "./rules.mjs";
 import { bySight, seenBits } from "./sight.mjs";
 import { refreshList } from "./list.mjs";
-import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf } from "./store.mjs";
+import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf, refActor } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
 import { requestLore, cancelLore } from "./lore.mjs";
 import { openingPlace, rememberPlace, mapLeft } from "./place.mjs";
@@ -41,14 +41,22 @@ let listTimer = null;
 export function onActorChanged(actor, { deleted = false } = {}) {
   /* a creature kept off the cards leaves a player's open list too (the 0.2.0 review's finding 12); a burst redraws once */
   clearTimeout(listTimer);
-  listTimer = setTimeout(refreshList, 300);
+  listTimer = setTimeout(() => { refreshList(); refreshAsking(); }, 300);
   for (const app of apps.values()) {
     if (!sameCreature(app.actor, actor)) continue;
     app.stale();
     if (deleted && (app.actor === actor || baseActorOf(app.actor)?.id === actor.id)) { app.actor = null; app.token = null; }
+    /* a card opened from "What we know" doesn't go with a creature that uses another card now: it is drawn from what it still has (0.4.0) */
+    if (app.actor && !app.follows && kindOf(app.actor, true) !== app.kind) { app.actor = null; app.token = null; }
     if (app.actor && !game.user.isGM && offCards(app.actor)) { app.close(); continue; }
     app.redrawSoon({ force: true, follow: true });
   }
+}
+
+/* An asking character levelled, trained, was renamed, or joined or left the party: a window draws again when its asking bar would read
+ * differently. After the burst, when Foundry has worked the actors out again (0.4.0). */
+function refreshAsking() {
+  for (const app of apps.values()) if (app.rendered && app.drawnAsk !== app.askHTML(cardOf(app.kind) ?? newCard({}))) app.redrawSoon({ force: true });
 }
 
 /* Open the card for a token or actor (a GM, or a player with a target). */
@@ -72,11 +80,11 @@ async function showApp({ kind, actor, token = null, roller = null, statistic = n
   return app;
 }
 
-/* The creature a card is drawn from: its world actor, else its compendium entry when the card is that
+/* The creature a card is drawn from: its world actor while that one uses this card, else its compendium entry when the card is that
  * entry's own (a shared card); never another card's entry (a renamed boss's card isn't drawn from the plain
  * creature it was made from, RK-3). Null when neither can be read on this page. */
 export async function actorForCard(card, kind) {
-  const r = card?.ref ? await resolveActor(card.ref) : null;
+  const r = await refActor(card, kind);
   if (r) return r;
   return card?.src && safeKey(card.src) === kind ? resolveActor(card.src).catch(() => null) : null;
 }
@@ -149,6 +157,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
   redrawNow() {
     if (!this.rendered) { this.wants = null; return; }
     if (this.inHand()) { this.wants ??= {}; this.redrawLater(); return; }
+    if (!this.actor && !cardOf(this.kind)) { this.wants = null; this.close(); return; }   /* its creature is gone and nothing was kept: nothing to show (0.4.0) */
     const { force, follow } = this.wants ?? {};
     this.wants = null;
     if (!force && this.drawn === this.cardSig()) return;
@@ -202,6 +211,8 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     const ta = content.querySelector("textarea[data-lore]");
     /* kept on the window, so "See it as the players do", which has no Lore box, doesn't lose it (0.2.2) */
     const draft = this.loreDirty ? { value: this.loreDraft ?? ta?.value ?? "", focus: !!ta && document.activeElement === ta, start: ta?.selectionStart, end: ta?.selectionEnd } : null;
+    /* the box's own scroll and the height the GM dragged it to, kept the same way (0.4.0) */
+    if (ta) this.loreBox = { top: ta.scrollTop, height: ta.style.height };
     /* and so does keyboard focus on any control (RK-19): found again by its data attributes */
     const act = content.contains(document.activeElement) && document.activeElement !== ta ? document.activeElement : null;
     const focusSel = act ? ["data-ask", "data-choice", "data-gm", "data-gm-tools", "data-char", "data-roll", "data-as-player", "data-kind-set", "data-off", "data-lore-save", "data-cancel-lore"].map(a => (act.hasAttribute(a) ? `[${a}${act.getAttribute(a) ? `="${CSS.escape(act.getAttribute(a))}"` : ""}]${act.dataset.sec ? `[data-sec="${CSS.escape(act.dataset.sec)}"]` : ""}${act.dataset.key ? `[data-key="${CSS.escape(act.dataset.key)}"]` : ""}` : null)).find(Boolean) : null;
@@ -209,6 +220,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     for (const d of content.querySelectorAll("details")) if (opened.includes(d.dataset.line)) d.open = true;
     const nta = content.querySelector("textarea[data-lore]");
     if (draft && nta) { nta.value = draft.value; if (draft.focus) { nta.focus(); nta.setSelectionRange(draft.start, draft.end); } }
+    if (nta && this.loreBox) { nta.style.height = this.loreBox.height; nta.scrollTop = this.loreBox.top; }
     /* the pressed control may be gone (Show becomes Hide): the picked section's ask button instead */
     if (focusSel) [focusSel, `[data-ask="${CSS.escape(this.picked ?? act?.dataset?.sec ?? "")}"]`, "[data-as-player]"].map(q => content.querySelector(q)).find(el => el && !el.disabled)?.focus({ preventScroll: true });
     const c = content.querySelector(".rk-card"); if (c) c.scrollTop = top;
@@ -246,14 +258,14 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
   }
 
   /* one section's frame: its name is the button that asks (RK-19: a section holds other controls, so it
-   * isn't a button itself; clicking anywhere on it still asks). `mark`: the status's icon; `tools`: the GM's
+   * isn't a button itself; clicking anywhere on it still asks); plain words when its sheet is gone and nothing can be asked (0.4.0). `mark`: the status's icon; `tools`: the GM's
    * Show and Hide, each in its own place at the right edge */
   sectionShell(s, status, body, { mark = "", tools = "", note = "" } = {}) {
     const hint = sectionHint(s.key);
     const picked = this.picked === s.key && !this.asSeen;
-    return `<section class="rk-sec${picked ? " rk-picked" : ""}" data-sec="${s.key}">`
-      + `<div class="rk-sec-head"><button type="button" class="rk-ask" data-ask="${s.key}" aria-pressed="${picked}" aria-label="Ask about ${esc(s.name)}${hint ? `: ${esc(hint)}` : ""}">`
-      + `<span class="rk-sec-name">${esc(s.name)}${hint ? ` <span class="rk-sec-what">${esc(hint)}</span>` : ""}</span></button>`
+    const name = `<span class="rk-sec-name">${esc(s.name)}${hint ? ` <span class="rk-sec-what">${esc(hint)}</span>` : ""}</span>`;
+    return `<section class="rk-sec${picked ? " rk-picked" : ""}${this.asSeen ? " rk-plain" : ""}" data-sec="${s.key}"><div class="rk-sec-head">`
+      + (this.asSeen ? `<div class="rk-ask">${name}</div>` : `<button type="button" class="rk-ask" data-ask="${s.key}" aria-pressed="${picked}" aria-label="Ask about ${esc(s.name)}${hint ? `: ${esc(hint)}` : ""}">${name}</button>`)
       + `<span class="rk-sec-status"${note ? ` data-tooltip="${esc(note)}"` : ""}>${mark}${esc(status)}</span>${tools}</div>${body}</section>`;
   }
 
@@ -309,7 +321,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     if (lie) {
       const lines = lie.lines.map(l => (l.id ? s.lines.find(x => x.id === l.id)?.text : l.text)).filter(Boolean);
       body += `<div class="rk-lie">${lie.wrong ? "Crossed out for the party" : `A lie the party believes, from ${esc(lie.by)}'s critical failure`}: ${esc(lines.join(" / ") || "Nothing notable.")}${lie.past?.length ? ` (struck through before: ${esc(lie.past.map(l => l.text).join(" / "))})` : ""} `
-        + `<button type="button" data-gm="clearLie" data-sec="${s.key}">${lie.wrong ? "Remove the crossed-out lines" : "Cross the lie out"}</button></div>`;
+        + `<button type="button" data-gm="${lie.wrong ? "removeLie" : "crossLie"}" data-sec="${s.key}">${lie.wrong ? "Remove the crossed-out lines" : "Cross the lie out"}</button></div>`;
     }
     if (s.key === "lore") body += `<p class="rk-note">Your own lore for this kind of creature, one fact a line. Players learn it like any other section.</p><textarea data-lore aria-label="Lore">${esc(card.lore ?? "")}</textarea><div class="rk-gmbar"><button type="button" data-lore-save>Save the Lore</button></div>`;
     /* Hide whenever the party has anything there, lines learned one at a time included (RK-5) */
@@ -330,7 +342,8 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
       out += `<div class="rk-gmfoot"><label class="rk-check"><input type="checkbox" data-as-player ${this.asPlayer ? "checked" : ""}> See it as the players do</label>`
         + (this.gmView ? `<span data-tooltip="${esc(why)}"><button type="button" data-gm="showAll" ${this.asSeen || all ? "disabled" : ""}><i class="fa-solid fa-eye" inert></i> Show all to the party</button></span>` : "") + `</div>`;
     }
-    return `<footer class="rk-foot">${out}${this.askHTML(card)}</footer>`;
+    this.drawnAsk = this.askHTML(card);
+    return `<footer class="rk-foot">${out}${this.drawnAsk}</footer>`;
   }
 
   /* the last line of the asking bar: what to know on the left, the button always in the same corner */
@@ -411,7 +424,7 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
 
   /* ---- input ---- */
   wire(root) {
-    const ask = key => { this.picked = key; this.message = null; this.showPicked = true; this.render(); };
+    const ask = key => { if (this.asSeen) return; this.picked = key; this.message = null; this.showPicked = true; this.render(); };
     const tools = root.querySelector("details.rk-tools");
     tools?.addEventListener("toggle", () => { this.toolsOpen = toolsOpen = tools.open; });
     for (const el of root.querySelectorAll("section.rk-sec[data-sec]")) {
@@ -428,7 +441,8 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     root.querySelector("[data-roll]")?.addEventListener("click", ev => { this.roll(ev); });
     root.querySelector("[data-cancel-lore]")?.addEventListener("click", () => { cancelLore(); });
     root.querySelector("[data-as-player]")?.addEventListener("change", ev => { this.asPlayer = ev.target.checked; this.render(); });
-    for (const b of root.querySelectorAll("[data-gm]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.gmEdit(b.dataset.gm, b.dataset); });
+    /* the second click of a double-click does nothing: the redraw may have put another button under the mouse (0.4.0) */
+    for (const b of root.querySelectorAll("[data-gm]")) b.addEventListener("click", ev => { ev.stopPropagation(); if (ev.detail > 1) return; this.gmEdit(b.dataset.gm, b.dataset); });
     root.querySelector("textarea[data-lore]")?.addEventListener("input", ev => { this.loreDirty = true; this.loreDraft = ev.target.value; });
     for (const b of root.querySelectorAll("[data-kind-set]")) b.addEventListener("click", ev => { ev.stopPropagation(); this.setKind(b.dataset.kindSet); });
     root.querySelector("input[data-off]")?.addEventListener("change", ev => { this.setOff(ev.target.checked); });
@@ -500,7 +514,8 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
   async saveLore(text) {
     if (!(await this.follow())) return;
     const r = await gmRequest({ op: "setLore", kind: this.kind, text, targetUuid: this.targetUuid(), img: this.img() });
-    if (r?.ok) { this.loreDirty = false; this.loreDraft = null; ui.notifications.info("Lore saved."); this.render(); }
+    /* what was typed while the save was on its way is still unsaved (0.4.0) */
+    if (r?.ok) { if ((this.loreDraft ?? text) === text) { this.loreDirty = false; this.loreDraft = null; } ui.notifications.info("Lore saved."); this.render(); }
   }
 
   async roll(ev) {

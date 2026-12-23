@@ -101,6 +101,13 @@ export async function resolveActor(uuid) {
   return doc?.actor ?? (doc?.documentName === "Actor" ? doc : null);
 }
 
+/* The creature a card names (`ref`), while it still uses that card: one the GM has given its own card since (or that moved to another for
+ * any other reason) is no longer what the old card is drawn from (0.4.0). */
+export async function refActor(card, kind) {
+  const a = card?.ref ? await resolveActor(card.ref) : null;
+  return a && kindOf(a, true) === kind ? a : null;
+}
+
 /* ---- reading ---- */
 export const cards = () => game.settings.get(ID, "cards") ?? {};
 export const cardOf = kind => cards()[kind] ?? null;
@@ -165,13 +172,13 @@ function takeGrant(requestId) {
 /* Is this creature's elite or weak copy (PF2e's adjustment; elite and weak share the plain one's card)? */
 const adjusted = a => !!(a?.isElite || a?.isWeak || a?.system?.attributes?.adjustment);
 /* Which creature a shared card is drawn from and named after (RK-12): the one it already names while that
- * one still exists, unless the new one is the plain creature (no elite or weak, named exactly as its
+ * one still exists and uses this card, unless the new one is the plain creature (no elite or weak, named exactly as its
  * compendium entry) and the old one isn't. The same world actor always updates (the GM renamed it).
  * Answers { take, old }: `old` is the creature the card stays with when `take` is false. */
-async function prefer(card, target) {
+async function prefer(card, target, kind) {
   const ref = refOf(target);
   if (!card.ref || card.ref === ref) return { take: true };
-  const old = await resolveActor(card.ref);
+  const old = await refActor(card, kind);
   if (!old) return { take: true };
   const entry = fromUuidSync(sourceOf(target), { strict: false });
   const plain = a => !adjusted(a) && !!entry?.name && plainName(baseActorOf(a)?.name ?? a?.name) === plainName(entry.name);
@@ -217,12 +224,12 @@ export async function handleAttempt(data, user) {
   /* the creature is read before the one write queue, without enriching its descriptions (RK-18) */
   const facts = await readFacts(target, { lore: cardOf(kind)?.lore ?? "", enrich: false });
   const had = !!cardOf(kind);
-  const pick = await prefer(cardOf(kind) ?? {}, target);
+  const pick = await prefer(cardOf(kind) ?? {}, target, kind);
   const preferIt = pick.take;
   /* the words kept on the card come from the creature it is named after (the 0.2.0 review's finding 7) */
   const seenFacts = preferIt ? facts : await readFacts(pick.old, { lore: cardOf(kind)?.lore ?? "", enrich: false });
   const r = await mutate(async all => {
-    const made = !had && all[kind] ? await prefer(all[kind], target) : null;   /* another try made the card while this one was read */
+    const made = !had && all[kind] ? await prefer(all[kind], target, kind) : null;   /* another try made the card while this one was read */
     const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
     if (made ? made.take : preferIt) { card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img; }
     card.src = sourceOf(target) || card.src || "";
@@ -271,12 +278,12 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
 }
 
 /* ---- GM edits (rk-7 clear a lie, rk-8 the Lore section, rk-11 Unlock) ---- */
-/* The creature a card is drawn from: the actor named in the edit (the window's), else its world actor,
+/* The creature a card is drawn from: the actor named in the edit (the window's), else its world actor while it uses this card,
  * else its compendium entry when the card is that entry's own (a shared card). */
 async function cardActor(card, kind, targetUuid) {
   const t = targetUuid ? await resolveActor(targetUuid) : null;
   if (t) return t;
-  const r = card?.ref ? await resolveActor(card.ref) : null;
+  const r = await refActor(card, kind);
   if (r) return r;
   return card?.src && safeKey(card.src) === kind ? resolveActor(card.src) : null;
 }
@@ -293,7 +300,7 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   }
   if (op === "hide" && sec === "defences" || op === "forget") await spoilHp(kind);
   if (op === "forget") return mutate(async all => (all[kind] ? (delete all[kind], { ok: true }) : { write: false, ok: false, text: "That card was already forgotten." }));
-  if (!["unlock", "endRest", "resetTries", "clearLie", "show", "showAll", "hide", "setLore"].includes(op)) return { ok: false, text: "Unknown edit." };
+  if (!["unlock", "endRest", "resetTries", "crossLie", "removeLie", "show", "showAll", "hide", "setLore"].includes(op)) return { ok: false, text: "Unknown edit." };
   /* the creature is read once, outside the write queue (RK-18) */
   const actor = await cardActor(cardOf(kind), kind, targetUuid);
   if (!cardOf(kind) && !actor) return { ok: false, text: "That creature's card can't be found." };
@@ -301,7 +308,7 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   if ((op === "show" || op === "showAll") && !actor) return { ok: false, text: "This creature's sheet can't be read here, so there is nothing to show." };
   if (actor) await settleKind(actor);
   const lore = op === "setLore" ? String(text ?? "").slice(0, 8000) : cardOf(kind)?.lore ?? "";
-  const pick = actor && cardOf(kind) ? await prefer(cardOf(kind), actor) : { take: true };   /* the words kept are the creature's it is named after, as for a try (0.2.2) */
+  const pick = actor && cardOf(kind) ? await prefer(cardOf(kind), actor, kind) : { take: true };   /* the words kept are the creature's it is named after, as for a try (0.2.2) */
   const facts = actor ? await readFacts(pick.take ? actor : pick.old, { lore, enrich: false }) : null;
   return mutate(async all => {
     if (!all[kind] && !actor) return { write: false, ok: false, text: "That creature's card can't be found." };
@@ -310,14 +317,15 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
     if (op === "unlock" && ch) { delete ch.crit; delete ch.failAt; }
     else if (op === "endRest" && ch) delete ch.failAt;
     else if (op === "resetTries" && ch) { delete ch.tries; delete ch.lastAt; }
-    /* clearing a lie crosses it out for the party ("turned out wrong"); a crossed-out one can then be removed */
-    else if (op === "clearLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) { if (card.lies[sec].wrong) delete card.lies[sec]; else card.lies[sec].wrong = true; }
+    /* a lie is crossed out for the party ("turned out wrong"); a crossed-out one can then be removed. Two edits, so pressing one twice never does the other (0.4.0) */
+    else if (op === "crossLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]) card.lies[sec].wrong = true;
+    else if (op === "removeLie" && SECTION_KEYS.includes(sec) && card.lies?.[sec]?.wrong) delete card.lies[sec];
     else if (op === "show" && SECTION_KEYS.includes(sec)) { card.known[sec] = "all"; if (card.lies?.[sec]) card.lies[sec].wrong = true; if (sec === "identity") card.identified = true; }
     /* a creature the party already knows well: every section at once */
     else if (op === "showAll") { for (const k of SECTION_KEYS) { card.known[k] = "all"; if (card.lies?.[k]) card.lies[k].wrong = true; } card.identified = true; }
     else if (op === "hide" && SECTION_KEYS.includes(sec)) { delete card.known[sec]; delete card.lies?.[sec]; /* a lie there, believed or struck through, would still show (0.2.2) */ clearSight(card, sec); if (sec === "identity") card.identified = false; }
     else if (op === "setLore") setLoreText(card, lore);
-    else if (["unlock", "endRest", "resetTries", "clearLie", "show", "hide"].includes(op)) { /* nothing to change (already so): still a fine answer */ }
+    else if (["unlock", "endRest", "resetTries", "crossLie", "removeLie", "show", "hide"].includes(op)) { /* nothing to change (already so): still a fine answer */ }
     if (facts) {
       const sections = buildSections(facts);
       if (op === "show" || op === "showAll") settleLies(card, game.time.worldTime, sections);
@@ -365,7 +373,7 @@ export async function learnInFight(list) {
   const keeper = new Map();
   for (const w of work) {
     w.kind = kindOf(w.actor, true);
-    const card = cardOf(w.kind), first = work.find(o => o.kind === w.kind), pick = await prefer(card ?? { ref: refOf(first.actor) }, w.actor);
+    const card = cardOf(w.kind), first = work.find(o => o.kind === w.kind), pick = await prefer(card ?? { ref: refOf(first.actor) }, w.actor, w.kind);
     const who = pick.take ? w.actor : pick.old;
     keeper.set(w.kind, who);
     await factsOf(who, needsWords(card) || needsWords(w.trial));
@@ -401,6 +409,8 @@ async function spoilHp(kind) {
   }
 }
 
+/* another world actor that uses this card, for a card whose own creature has left it */
+const otherRef = (kind, actor) => game.actors.find(a => a.id !== actor.id && a.type === "npc" && kindOf(a, true) === kind)?.uuid ?? "";
 /* A creature's world actor deleted: a card that is drawn from it moves to another world actor of the same
  * kind, else keeps its compendium entry and what the party learned (RK-3). Active GM's page only. */
 export async function onActorDeleted(actor) {
@@ -410,16 +420,31 @@ export async function onActorDeleted(actor) {
   if (!hit.length) return;
   /* the words are kept from the creature as it leaves (the 0.2.0 review's finding 3) */
   const read = {};
-  for (const [kind, c] of hit) read[kind] = await readFacts(actor, { lore: c.lore ?? "", enrich: false }).catch(() => null);
+  for (const [kind, c] of hit) if (kindOf(actor, true) === kind) read[kind] = await readFacts(actor, { lore: c.lore ?? "", enrich: false }).catch(() => null);
   await mutate(async all => {
     for (const [kind] of hit) {
       const c = all[kind];
       if (!c) continue;
       const f = read[kind];
       if (f) recordSeen(c, buildSections(f), headOf(f));
-      const other = game.actors.find(a => a.id !== actor.id && a.type === "npc" && kindOf(a, true) === kind);
-      c.ref = other?.uuid ?? "";
+      c.ref = otherRef(kind, actor);
     }
+  });
+}
+/* A creature now uses another card (the GM tools' choice, a rename before first use): the card it left moves on the same way (0.4.0). Its words
+ * aren't read again: the creature may be somebody else by now. A card it comes to that nothing can be drawn from (its own, left and taken
+ * up again) gets it back. Active GM's page only. */
+export async function onKindChanged(actor) {
+  if (!isActiveGM() || actor?.type !== "npc" || actor.isToken || actor.pack) return;
+  const uuid = actor.uuid, kind = kindOf(actor, true), here = cardOf(kind);
+  const left = Object.entries(cards()).filter(([k, c]) => k !== kind && c?.ref === uuid).map(([k]) => k);
+  const back = !!here && !(await cardActor(here, kind));
+  if (!left.length && !back) return;
+  await mutate(async all => {
+    let write = false;
+    for (const k of left) if (all[k]?.ref === uuid && kindOf(actor, true) !== k) { all[k].ref = otherRef(k, actor); write = true; }
+    if (back && all[kind] && kindOf(actor, true) === kind && !(await refActor(all[kind], kind))) { all[kind].ref = uuid; write = true; }
+    return { write };
   });
 }
 
@@ -442,14 +467,14 @@ export async function migrate() {
 }
 
 /* ---- the socket ---- */
-const waiting = new Map();
+const waiting = new Map();   /* requestId -> { gmId: the GM asked, done } */
 export function request(type, data, timeoutMs = 30000) {
   if (isActiveGM()) return route({ type, data }, game.user);
   if (!game.users.activeGM) return Promise.resolve({ ok: false, text: "Recall Knowledge needs a GM online." });
   const requestId = foundry.utils.randomID();
   return new Promise(resolve => {
     const timer = setTimeout(() => { waiting.delete(requestId); resolve({ ok: false, text: "The GM's page didn't answer." }); }, timeoutMs);
-    waiting.set(requestId, r => { clearTimeout(timer); resolve(r); });
+    waiting.set(requestId, { gmId: game.users.activeGM.id, done: r => { clearTimeout(timer); waiting.delete(requestId); resolve(r); } });
     game.socket.emit(SOCKET, { type, data, requestId });
   });
 }
@@ -465,8 +490,12 @@ export const onSocket = (type, fn) => { handlers.set(type, fn); };
 
 export function registerSocket() {
   game.socket.on(SOCKET, async (msg, senderId) => {
-    /* a reply counts only from the active GM's page (RKS-4) */
-    if (msg?.type === "reply") { if (msg.userId === game.user.id && senderId === game.users.activeGM?.id && waiting.has(msg.requestId)) { waiting.get(msg.requestId)(msg.result); waiting.delete(msg.requestId); } return; }
+    /* a reply counts only from the GM who was asked or the one active now (RKS-4): the active GM can change while a request is out (0.4.0) */
+    if (msg?.type === "reply") {
+      const w = msg.userId === game.user.id ? waiting.get(msg.requestId) : null;
+      if (w && (senderId === w.gmId || senderId === game.users.activeGM?.id) && game.users.get(senderId)?.isGM) w.done(msg.result);
+      return;
+    }
     if (handlers.has(msg?.type)) { handlers.get(msg.type)(msg, senderId); return; }
     if (!isActiveGM()) return;
     const user = game.users.get(senderId);

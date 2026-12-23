@@ -1,7 +1,7 @@
 /* Recall Knowledge: settings, hooks and the API. */
 import { ID } from "./ids.mjs";
 import { injectStyle } from "./style.mjs";
-import { registerSocket, request, cards, cardOf, kindOf, handleAttempt, resolveActor, settleKind, settleScene, onActorDeleted, onClockBack, migrate } from "./store.mjs";
+import { registerSocket, request, cards, cardOf, kindOf, handleAttempt, resolveActor, settleKind, settleScene, onActorDeleted, onKindChanged, onClockBack, migrate } from "./store.mjs";
 import { registerLore, onUserConnection } from "./lore.mjs";
 import { openCard, openKind, refreshCards, openCards, onActorChanged } from "./card.mjs";
 import { openList, refreshList } from "./list.mjs";
@@ -64,6 +64,8 @@ Hooks.on("updateActor", (actor, change) => {
   const keys = Object.keys(foundry.utils.flattenObject(change ?? {})).filter(k => k !== "_id" && !k.startsWith("_stats"));
   if (keys.length && keys.every(k => /^system\.attributes\.hp\.(value|temp|tempsource|sp)\b/.test(k))) return;
   onActorChanged(actor);
+  /* it may use another card now: the one it left moves on (0.4.0) */
+  if (change?.name !== undefined || change?.flags?.[ID]) onKindChanged(actor).catch(e => console.error(`${ID} |`, e));
   /* a creature renamed before its card was first used is settled again (RKS-1, the 0.2.0 review's finding 1) */
   if (change?.name !== undefined && game.users.activeGM?.isSelf) settleKind(actor, { auto: true, redo: true }).catch(e => console.error(`${ID} |`, e));
 });
