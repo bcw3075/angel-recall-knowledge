@@ -547,9 +547,9 @@ t("a success that shows a lie up says which", () => {
 t("the GM's whisper says first what to tell the players", () => {
   const base = { who: "Ash", target: "Dire Wolf", section: "Defences", stat: "Nature", total: 3, nat: 1, dc: 20, step: 1, degree: 0 };
   const lie = whisperWords({ ...base, o: { kind: "lie" }, lie: "AC 15" });
-  assert.equal(lie.lead, "Tell them: AC 15");
+  assert.equal(lie.lead, "Tell them this lie: AC 15");
   assert.equal(lie.roll, "Ash on Dire Wolf, Defences: Nature 3 (d20 1) vs DC 20, hard: critical failure.");
-  assert.match(lie.note, /^This is a lie\..*locked out/);
+  assert.match(lie.note, /^The party sees it as a success\..*locked out/);
   const ok = whisperWords({ ...base, o: { kind: "truth" }, bonus: "Weaknesses", total: 30, nat: 20, dc: 18, step: 0, degree: 3 });
   assert.equal(ok.lead, "Shown to the party: Defences and one line of Weaknesses.");
   const first = whisperWords({ ...base, o: { kind: "truth", identifiedNow: true }, exposed: ["Attacks"], degree: 2 });

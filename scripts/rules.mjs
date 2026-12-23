@@ -396,13 +396,13 @@ export function whisperWords({ o, who, target, section, bonus = "", lie = "", st
   const lead = o.kind === "truth" ? `Shown to the party: ${shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown[0]}.`
     : o.kind !== "lie" ? "Tell them: nothing certain."
     : o.repeat ? "Tell them: nothing new."
-    : o.truthful ? `Shown to the party: ${section}.` : `Tell them: ${lie}`;
+    : o.truthful ? `Shown to the party: ${section}.` : `Tell them this lie: ${lie}`;
   const hard = `${stepWord(step) ? `, ${stepWord(step)}` : ""}${loreEase ? ` (${loreEase.replace("-", " ")} Lore)` : ""}`;
   const roll = `${who} on ${target}, ${section}: ${stat} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc}${hard}: ${DEGREE_WORDS[degree]}.`;
   const lock = `${who} is locked out of this creature until you unlock them.`;
   const note = o.kind === "truth" ? (exposed.length ? `They now see that what they believed about ${exposed.join(" and ")} was wrong.` : "")
     : o.kind === "locked" ? `${who} is under a critical-failure lock: every try reads as a failure until you unlock them.`
-    : o.kind === "lie" ? (o.repeat ? `The party already knows this section, or already holds a lie about it. They see it as a success. ${lock}` : o.truthful ? `There was nothing false to say, so they were told the truth. ${lock}` : `This is a lie. The party sees it as a success. ${lock}`)
+    : o.kind === "lie" ? (o.repeat ? `The party already knows this section, or already holds a lie about it. They see it as a success. ${lock}` : o.truthful ? `There was nothing false to say, so they were told the truth. ${lock}` : `The party sees it as a success. ${lock}`)
     : o.noLie ? `The last lie there has already turned out wrong, so no new one was told. ${lock}`
     : degree === 0 ? `The creature isn't known yet, so no lie was told. ${lock}` : `${who} can try again after resting 10 minutes.`;
   return { lead, roll, note };

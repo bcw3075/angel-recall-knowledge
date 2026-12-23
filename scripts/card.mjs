@@ -344,7 +344,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       h += `<div class="rk-char"><span><b>${esc(ch.name ?? key)}</b>: ${esc(words.join(", ") || "free to try")}</span><div class="rk-gmbar">`
         + (st.crit ? `<button type="button" data-gm="unlock" data-key="${esc(key)}" data-tooltip="Until you do, every try of theirs fails and reads as an ordinary failure.">Unlock</button>` : "")
         + (st.resting && !st.crit ? `<button type="button" data-gm="endRest" data-key="${esc(key)}">End the rest</button>` : "")
-        + (st.step ? `<button type="button" data-gm="resetTries" data-key="${esc(key)}" data-tooltip="Their next try is back at the normal DC.">Normal DC</button>` : "")
+        + (st.step ? `<button type="button" data-gm="resetTries" data-key="${esc(key)}" data-tooltip="Their next try is back at the normal DC.">Reset the DC</button>` : "")
         + `</div></div>`;
     }
     h += `<div class="rk-gmbar"><button type="button" data-gm="restAll" data-tooltip="On every card: ends each character's rest and puts their DCs back to normal. Locks stay.">Rest the party 10 minutes</button></div>`;

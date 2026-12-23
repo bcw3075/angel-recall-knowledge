@@ -20,7 +20,7 @@ function shownRows() {
   return rowsFor(all, gm, SECTION_KEYS).filter(r => gm || !hiddenFromPlayers(all[r.kind]));
 }
 
-const rowsHeight = () => Math.min(520, 100 + 60 * Math.max(1, shownRows().length));
+const rowsHeight = () => Math.min(520, 90 + 57 * Math.max(1, shownRows().length));
 
 class ListApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = { id: `${ID}-list`, classes: [`${ID}-list`], window: { title: "What we know", icon: "fa-solid fa-book-open", resizable: true }, position: { width: 420, height: 520 } };
