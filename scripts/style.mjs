@@ -9,7 +9,9 @@ const CSS = `
 .${ID}-card:not(.minimized, .minimizing, .maximizing) { min-width: 26rem; min-height: 30rem; }
 .${ID}-card .rk-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .${ID}-card p, .${ID}-list p { margin: 0; }
-.${ID}-card .rk-note, .${ID}-card .rk-sub, .${ID}-list .rk-sub { color: var(--color-form-hint); font-weight: normal; }
+.${ID}-card .rk-sub, .${ID}-list .rk-sub { color: var(--color-form-hint); font-weight: normal; }
+/* a hint looks as in Foundry's forms, which style it only inside a form of theirs */
+.${ID}-card .hint, .${ID}-list .hint { color: var(--color-form-hint); font-size: var(--font-size-14); font-style: italic; font-weight: normal; }
 
 .${ID}-card .rk-head { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1rem; margin: 0.5rem 1rem 0; padding-bottom: 0.25rem; border-bottom: 2px solid var(--color-pf-primary-lighter); }
 .${ID}-card .rk-head h2 { margin: 0; border: 0; font-size: var(--font-size-28); color: var(--color-text-emphatic); }
@@ -28,14 +30,15 @@ const CSS = `
 .${ID}-card .rk-plain, .${ID}-card .rk-plain .rk-ask { cursor: auto; }
 .${ID}-card .rk-ask:focus-visible { outline: 2px solid var(--color-warm-1); outline-offset: 2px; }
 .${ID}-card .rk-sec-name { font-weight: bold; color: var(--color-text-emphatic); }
-.${ID}-card .rk-sec-what { margin-inline-start: 0.5rem; font-weight: normal; color: var(--color-form-hint); }
+.${ID}-card .rk-sec-what { margin-inline-start: 0.5rem; }
 .${ID}-card .rk-sec-status { flex: none; color: var(--color-form-hint); }
-.${ID}-card .rk-sec-head .inline-control, .${ID}-card .rk-gap { align-self: center; flex: none; width: 24px; margin-block: -4px; }
+.${ID}-card .rk-tool, .${ID}-card .rk-gap { align-self: center; flex: none; width: 3.5rem; }
+.${ID}-card .rk-tool { height: 1.75rem; min-height: 0; margin-block: -0.25rem; padding: 0; }
 .${ID}-card .rk-line, .${ID}-card .rk-sec details { line-height: 1.4; }
 .${ID}-card .rk-sec summary { cursor: var(--cursor-pointer); }
 .${ID}-card .rk-hidden, .${ID}-card .rk-hidden > summary { color: var(--color-text-subtle); }
 .${ID}-card .rk-line.rk-known::before, .${ID}-card details.rk-known > summary::before { content: "\\2713  "; color: var(--color-level-success-border); font-weight: bold; }
-.${ID}-card .rk-eye { margin-inline-start: 0.25rem; color: var(--color-form-hint); }
+.${ID}-card .rk-fought { margin-inline-start: 0.25rem; color: var(--color-form-hint); }
 .${ID}-card .rk-desc { margin: 0.25rem 0 0.25rem 1rem; color: var(--color-text-secondary); cursor: auto; user-select: text; }
 .${ID}-card .rk-desc p { margin: 0 0 0.25rem; }
 .${ID}-card .rk-wrong { color: var(--color-text-subtle); }
@@ -72,17 +75,18 @@ const CSS = `
 .${ID}-card .rk-choice .rk-like { flex: none; opacity: 0.8; }
 .${ID}-card .rk-gobar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .${ID}-card .rk-gobar .rk-note { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
-.${ID}-card .rk-go { flex: none; width: 12rem; white-space: normal; min-height: 2.25rem; height: auto; font-weight: bold; }
+.${ID}-card .rk-go { flex: none; width: 12rem; white-space: normal; min-height: 2.25rem; height: auto; font-weight: bold; text-transform: none; }
 .${ID}-card .rk-go:not(:disabled) { --button-background-color: var(--color-warm-1); --button-border-color: var(--color-warm-1); --button-text-color: var(--color-cool-5); }
 /* a greyed Roll is quieter than the card above it */
-.${ID}-card .rk-go:disabled { background: none; border-color: var(--rk-line); }
+.${ID}-card .rk-go:disabled { background: none; color: var(--color-text-subtle); border-color: var(--rk-line); }
 .${ID}-card .rk-gmfoot button:disabled { pointer-events: none; }   /* so the reason on its wrapper shows */
 .${ID}-card .rk-gmfoot { padding-bottom: 0.5rem; border-bottom: 1px solid var(--rk-line); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 
 .${ID}-list .window-content { display: flex; flex-direction: column; }
 .${ID}-list .rk-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 0.5rem 0.5rem; }
-.${ID}-list .rk-how { flex: none; padding: 0.5rem 1rem; color: var(--color-form-hint); }
-.${ID}-list .rk-empty { padding: 0 0.5rem; }
+.${ID}-list .rk-how { flex: none; padding: 0.5rem 1rem; }
+.${ID}-list .rk-empty { padding: 0.75rem 0.5rem 0; }
+.${ID}-list .rk-rows:has(.rk-empty) { flex: none; padding-bottom: 0; }
 .${ID}-list .rk-row { width: 100%; height: auto; justify-content: flex-start; gap: 0.75rem; padding: 0.5rem; text-align: start; background: none; border: 0; border-bottom: 1px solid var(--rk-line); border-radius: 0; color: inherit; }
 .${ID}-list .rk-row:hover { background: var(--rk-tint); }
 .${ID}-list .rk-row:last-child { border-bottom: 0; }

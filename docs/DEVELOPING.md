@@ -31,8 +31,8 @@ The build protocol of `bcw3075/foundry-mod-tools`: `guide start`, guide --diff, 
 <!-- feature-index:start -->
 | Feature | Doc | Owns | Checks |
 |---|---|---|---|
-| asking | `docs/features/asking.md` | scripts/rules.mjs, scripts/roll.mjs, scripts/lore.mjs, scripts/store.mjs | 19 |
-| card | `docs/features/card.md` | scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs, scripts/place.mjs | 25 |
+| asking | `docs/features/asking.md` | scripts/rules.mjs, scripts/roll.mjs, scripts/lore.mjs, scripts/store.mjs | 20 |
+| card | `docs/features/card.md` | scripts/card.mjs, scripts/sections.mjs, scripts/facts.mjs, scripts/style.mjs, scripts/place.mjs | 26 |
 | fights | `docs/features/fights.md` | scripts/sight.mjs, scripts/watch.mjs | 16 |
 | module | `docs/features/module.md` | scripts/main.mjs, scripts/ids.mjs, scripts/shapes.mjs, module.json, tools/test/unit.mjs, tools/test/stubs.mjs, tools/test/packs.mjs, tools/setup/calendar-off.js, tools/setup/shapes.js, tools/release-check.py, .github/workflows/tests.yml | 6 |
 | ways-in | `docs/features/ways-in.md` | scripts/entry.mjs, scripts/list.mjs | 9 |

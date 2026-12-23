@@ -4,7 +4,7 @@
 import { ID } from "./ids.mjs";
 
 const TITLE_BAR = 36;   /* Foundry's --header-height */
-const near = (a, b) => Math.abs(Number(a) - Number(b)) < 8;
+const near = (a, b) => Math.abs(Number(a) - Number(b)) < 12;
 const round = p => ({ left: Math.round(p.left), top: Math.round(p.top), width: Math.round(p.width), height: Math.round(p.height) });
 
 /* the first free column of the map: beside the scene controls */
@@ -26,9 +26,18 @@ export function freeSpot(want, taken, view) {
 
 export function openingPlace(key, first) {
   const saved = game.settings.get(ID, "places")?.[key];
-  /* Foundry's older windows (many of PF2e's) are in `ui.windows` */
-  const taken = [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})].filter(a => a.rendered && a.hasFrame !== false).map(a => a.position);
-  return freeSpot({ ...first, ...saved }, taken, { width: window.innerWidth, height: window.innerHeight });
+  return freeSpot({ ...first, ...saved }, taken(), { width: window.innerWidth, height: window.innerHeight });
+}
+/* where the other open windows are; Foundry's older ones (many of PF2e's) are in `ui.windows` */
+const taken = self => [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})].filter(a => a !== self && a.rendered && a.hasFrame !== false).map(a => a.position);
+
+/* A question Foundry has put in the middle of the screen steps off another window's corner too: two players' Lore questions opened exactly
+ * over each other (0.4.1). Its measured size: Foundry's own numbers may not be in yet. */
+export function stepAside(app) {
+  const el = app.element, width = el.offsetWidth, height = el.offsetHeight, view = { width: window.innerWidth, height: window.innerHeight };
+  const at = { left: app.position.left ?? (view.width - width) / 2, top: app.position.top ?? (view.height - height) / 2 };
+  const { left, top } = freeSpot({ ...at, width, height }, taken(app), view);
+  if (left !== at.left || top !== at.top) app.setPosition({ left, top });
 }
 
 /* a window that fits its height to its rows (`app.fitted`) keeps doing so until someone changes the height */

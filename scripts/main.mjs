@@ -21,7 +21,7 @@ Hooks.once("init", () => {
     scope: "world", config: true, type: Boolean, default: true,
   });
   game.settings.register(ID, "fights", {
-    name: "Learn from fights", hint: "In a fight, what a creature is seen to do and what its public rolls and damage show goes on its card, with an eye mark.",
+    name: "Learn from fights", hint: "In a fight, what a creature is seen to do and what its public rolls and damage show goes on its card, marked with crossed swords.",
     scope: "world", config: true, type: Boolean, default: true,
   });
 });

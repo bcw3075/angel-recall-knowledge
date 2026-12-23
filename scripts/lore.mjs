@@ -31,14 +31,32 @@ import { ID, SOCKET, esc, loreName } from "./ids.mjs";
 import { onSocket, resolveActor, kindOf, baseDC, grantLore, cardOf, charKey, mayAsk } from "./store.mjs";
 import { charState, dcFor } from "./rules.mjs";
 import { sectionName } from "./sections.mjs";
+import { stepAside } from "./place.mjs";
 
 let pending = null;            /* player side: the one request this page waits on */
 let own = null;                /* GM side: this page's own question */
 const open = new Map();        /* GM side: requestId -> { senderId, close } */
 
+/* A question that opens by itself leaves the keyboard where it was: Foundry gives it to the window's first button, so an Enter meant for
+ * the chat answered "It doesn't" (0.4.1). Foundry looks for the focus after this callback, so what is left is done once it has. */
+function leaveKeyboard() {
+  const before = document.activeElement;
+  return a => {
+    const now = a.element.contains(document.activeElement) ? before : document.activeElement;
+    const was = now?.closest?.("dialog, .dialog") && now.tagName === "BUTTON" ? null : now;   /* a question just answered is closing */
+    for (const b of a.element.querySelectorAll("[autofocus]")) b.removeAttribute("autofocus");
+    setTimeout(() => {
+      if (!a.element?.isConnected) return;
+      if (a.element.contains(document.activeElement)) { if (was?.isConnected && was !== document.body) was.focus({ preventScroll: true }); else document.activeElement.blur(); }
+      stepAside(a);
+    });
+  };
+}
+
 function prompt({ charName, loreLabel, section, targetName, img, easy, veryEasy }) {
   const { DialogV2 } = foundry.applications.api;
-  let app = null;
+  let app = null, gone = false;
+  const ready = leaveKeyboard();
   const decision = DialogV2.wait({
     id: `${ID}-lore-${foundry.utils.randomID()}`,
     window: { title: "Does this Lore apply?", icon: "fa-solid fa-book" },
@@ -50,9 +68,9 @@ function prompt({ charName, loreLabel, section, targetName, img, easy, veryEasy 
       { action: "very-easy", label: `Very easy (DC ${veryEasy})` },
     ],
     rejectClose: false,
-    render: (ev, a) => { app = a; },
+    render: (ev, a) => { app = a; if (gone) a.close(); else ready(a); },   /* `gone`: withdrawn before it was drawn (0.4.1) */
   }).then(r => r ?? "declined");
-  return { decision, close: () => app?.close() };
+  return { decision, close: () => { gone = true; app?.close(); } };
 }
 
 function promptData({ roller, target, slug, section }) {
@@ -97,6 +115,8 @@ export function cancelLore() {
 /* the GM asked left or reloaded (its popup is gone), or another GM took over: the question lapses, and the
  * GM asked (if still there) is told, so its popup closes (RK-14) */
 export function onUserConnection(user, connected) {
+  /* the player who asked is gone: nobody waits for the ruling (0.4.1) */
+  if (!connected) for (const [id, e] of open) if (e.senderId === user?.id) { open.delete(id); e.close(); }
   if (pending && ((user?.id === pending.gmId && !connected) || game.users.activeGM?.id !== pending.gmId)) {
     const p = pending; pending = null; clearTimeout(p.timer);
     game.socket.emit(SOCKET, { type: "loreCancel", requestId: p.requestId });

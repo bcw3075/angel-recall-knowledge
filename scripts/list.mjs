@@ -7,6 +7,7 @@ import { rowsFor } from "./rules.mjs";
 import { openKind } from "./card.mjs";
 import { openingPlace, rememberPlace, sizedByHand, mapLeft } from "./place.mjs";
 
+const HOW = `<p class="hint rk-note rk-how">To ask about a creature, target it and press Recall Knowledge.</p>`;
 let app = null;
 
 /* a player doesn't get a row for a card whose creature the GM keeps off the cards (RK-10) */
@@ -52,7 +53,7 @@ class ListApp extends foundry.applications.api.ApplicationV2 {
   _replaceHTML(html, content) {
     const top = content.querySelector(".rk-rows")?.scrollTop ?? 0;
     const at = content.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
-    content.innerHTML = `<p class="rk-how">To ask about a creature, target it and press Recall Knowledge.</p><div class="rk-rows">${html}</div>`;
+    content.innerHTML = JSON.parse(this.drawn).length ? `${HOW}<div class="rk-rows">${html}</div>` : `<div class="rk-rows">${html}</div>${HOW}`;   /* with nothing to list, that comes first (0.4.1) */
     content.querySelector(".rk-rows").scrollTop = top;
     for (const img of content.querySelectorAll("img")) img.addEventListener("error", () => { const i = document.createElement("i"); i.className = "fa-solid fa-paw"; i.inert = true; img.replaceWith(i); });   /* its picture is gone from the server */
     for (const row of content.querySelectorAll("[data-kind]")) {
@@ -63,6 +64,16 @@ class ListApp extends foundry.applications.api.ApplicationV2 {
   _onClose(o) { super._onClose(o); app = null; }
 }
 
-export function openList() { app ??= new ListApp(); app.render({ force: true }); return app; }
+export function openList() {
+  const a = app ??= new ListApp();
+  Promise.resolve(a.render({ force: true })).then(() => { if (a.rendered) app ??= a; });   /* asked for again while it was closing (0.4.1) */
+  return a;
+}
 /* only when a row changed: in a fight the cards change at most hits, a row far less often (0.4.0) */
-export function refreshList() { if (app?.rendered && app.drawn !== JSON.stringify(shownRows())) app.render(); }
+let later = null, waits = 0;
+export function refreshList() {
+  if (!app || app.drawn === undefined || app.drawn === JSON.stringify(shownRows())) return;
+  /* being drawn, or a row is held down, which a redraw would swallow: once that is over (0.4.1) */
+  if (app.rendered && !app.element?.querySelector?.("button:active")) { waits = 0; app.render(); }
+  else if (++waits <= 40) later ??= setTimeout(() => { later = null; refreshList(); }, 250);
+}

@@ -746,7 +746,7 @@ t("fights: a save's range wider than 10 is kept but not said, and its section is
   assert.equal(SI.addClue(c, "will", 10, { lo: -5, hi: 14 }), true); assert.equal(c.clues.will.length, 1);
   assert.deepEqual(SI.seenBits(c, "defences"), []); assert.equal(sectionView(c, D0).state, "hidden"); assert.equal(partyState(c, "defences", D0.lines.length, D0.lines), "hidden");
   assert.deepEqual(rowsFor({ k: c }, false, SECTION_KEYS), []);
-  assert.match(player(), />Unknown</); assert.ok(!/rk-eye|Partly/.test(player())); assert.ok(!note().includes("Seen in a fight")); assert.ok(!gm().includes("The party saw")); assert.match(gm(), /Hidden from party/); assert.ok(!gm().includes('data-gm="hide"'));
+  assert.match(player(), />Unknown</); assert.ok(!/rk-fought|Partly/.test(player())); assert.ok(!note().includes("Seen in a fight")); assert.ok(!gm().includes("The party saw")); assert.match(gm(), /Hidden from party/); assert.ok(!gm().includes('data-gm="hide"'));
   /* a second roll brings it to 10 wide: 4 to 14 */
   SI.addClue(c, "will", 10, { lo: 4, hi: 23 }); assert.deepEqual(SI.seenBits(c, "defences").map(b => b.text), ["Will +4 to +14"]);
   assert.equal(sectionView(c, D0).state, "partial"); assert.match(player(), />Partly seen</); assert.ok(note().includes("rk-seen-note")); assert.match(gm(), /The party saw: Will \+4 to \+14/);
@@ -822,7 +822,7 @@ t("fights: the player's section shows what was seen and nothing hidden", async (
   const c = newCard({ name: "Hydra" }); SI.seeAttack(c, "k-fangs", { name: "<b>Fangs", ranged: false }); SI.addClue(c, "ac", 23, { lo: 20, hi: 24 }); SI.seeLine(c, "abilities", "a-head-regrowth");
   const draw = Object.create(CARD.CardApp.prototype); draw.actor = {}; draw.picked = null; draw.sections = S;
   const html = S.map(s => draw.playerSection(c, s)).join("");
-  assert.match(html, /Partly seen/); assert.ok(!/>Known</.test(html)); assert.equal(html.match(/rk-eye/g).length, 3); assert.match(html, /Seen in a fight/); assert.match(html, /&lt;b&gt;Fangs/); assert.match(html, /AC 20 to 24/);
+  assert.match(html, /Partly seen/); assert.ok(!/>Known</.test(html)); assert.equal(html.match(/rk-fought/g).length, 3); assert.match(html, /Seen in a fight/); assert.match(html, /&lt;b&gt;Fangs/); assert.match(html, /AC 20 to 24/);
   for (const hidden of ["Hydra", "23", "+16", "2d6", "slashing", "Reactive", "HP 90", "Regeneration"]) assert.ok(!html.includes(hidden), hidden);
   assert.match(draw.gmSection(c, sec("defences")), /data-gm="hide".*AC 23.*The party saw: AC 20 to 24/s);
 });
@@ -938,7 +938,7 @@ t("fights, D2: PF2e's card, a resistance taken whole, then in part, then redirec
 t("fights, D2: a lie told after it keeps to what they saw, with no eye", () => {
   const c = newCard({}); c.identified = true; SI.seeIwr(c, "weaknesses", sec("weaknesses").lines[0], 5, true);
   const { card } = CF(c, "weaknesses"), html = drawing().playerSection(card, sec("weaknesses"));
-  assert.match(html, />Known</); assert.match(html, /Weakness: slashing 5/); assert.match(html, /Weakness: fire 5/); assert.ok(!html.includes("rk-eye")); assert.equal(NOW.settleFightLies(card), false);
+  assert.match(html, />Known</); assert.match(html, /Weakness: slashing 5/); assert.match(html, /Weakness: fire 5/); assert.ok(!html.includes("rk-fought")); assert.equal(NOW.settleFightLies(card), false);
   card.lies.weaknesses.wrong = true; assert.match(drawing().playerSection(card, sec("weaknesses")), /Partly seen.*Weakness: slashing 5.*Turned out wrong:<\/b> <s>Weakness: fire 5/s);
   /* a type seen in the other section is never lied about */
   const d = newCard({}); d.identified = true; SI.seeIwr(d, "resistances", sec("resistances").lines[0], -5, true); assert.ok(!CF(d, "weaknesses").card.lies.weaknesses.lines.some(l => l.type === "fire"));
@@ -952,11 +952,11 @@ t("fights, A1: a lie that left something out is crossed out when the fight shows
   const f = { ...facts, spells }, s = buildSections(f), sp = s.find(x => x.key === "spells"), id = sp.lines[0].id;
   const blank = newCard({}); blank.identified = true;
   let c = CF(blank, "abilities").card; assert.equal(NOW.settleFightLies(c), false); SI.seeLine(c, "abilities", "a-head-regrowth"); assert.equal(NOW.settleFightLies(c), true);
-  assert.match(drawing().playerSection(c, sec("abilities")), /Partly seen.*Head Regrowth.*rk-eye.*<s>Nothing notable<\/s>/s);
+  assert.match(drawing().playerSection(c, sec("abilities")), /Partly seen.*Head Regrowth.*rk-fought.*<s>Nothing notable<\/s>/s);
   c = CF(blank, "spells", f, s).card; SI.seeSpell(c, id, "Fear"); assert.equal(NOW.settleFightLies(c), true);
   /* told after Fear was seen: the lie says Fear is all it has, reads like a true line, and stands until another spell is cast */
   const b = newCard({}); b.identified = true; SI.seeSpell(b, id, "Fear"); c = CF(b, "spells", f, s).card;
-  const html = drawing(s).playerSection(c, sp); assert.match(html, />Known<.*Arcane Innate Spells DC 18 attack \+10; 1st: Fear \(×3\)</s); assert.ok(!/rk-eye|Heal|Cast/.test(html));
+  const html = drawing(s).playerSection(c, sp); assert.match(html, />Known<.*Arcane Innate Spells DC 18 attack \+10; 1st: Fear \(×3\)</s); assert.ok(!/rk-fought|Heal|Cast/.test(html));
   assert.equal(NOW.settleFightLies(c), false); SI.seeSpell(c, id, "Heal"); assert.equal(NOW.settleFightLies(c), true);
   /* something seen before on another of its kind, which this one hasn't, is no reason to catch it */
   const v = newCard({}); v.identified = true; SI.seeLine(v, "abilities", "a-web"); SI.seeAttack(v, "k-bow", { name: "Bow", ranged: true }); for (const k of ["abilities", "attacks"]) assert.equal(NOW.settleFightLies(CF(v, k).card, null, S), false, k);
@@ -1059,7 +1059,7 @@ t("fights, B4 and B13: with its sheet gone the card still shows what was seen, a
   const c = newCard({ name: "Hydra" }); SI.knowLine(c, "defences", "hp"); SI.addClue(c, "ac", 23, { lo: 20, hi: 24 }); recordSeen(c, S);
   const kept = seenSections(c, S.map(s => ({ ...s, lines: [] }))), d = drawing(kept, null); d.facts = { name: "Hydra", head: "" };
   const html = d.playerSection(c, kept.find(s => s.key === "defences")); assert.match(html, /HP 90/); assert.match(html, /AC 20 to 24/); assert.match(html, /Partly known/);
-  assert.match(d.cardHTML(c), /<\/section><\/div><p class="rk-note rk-seen-note"><i[^>]*><\/i> Seen in a fight<\/p>$/);
+  assert.match(d.cardHTML(c), /<\/section><\/div><p class="hint rk-note rk-seen-note"><i[^>]*><\/i> Seen in a fight<\/p>$/);
   assert.ok(!drawing().cardHTML(newCard({})).includes("rk-seen-note"));
   /* a lie with the sheet gone still has its true lines */
   const e = newCard({}); e.identified = true; SI.seeIwr(e, "weaknesses", sec("weaknesses").lines[0], 5, true); const l = CF(e, "weaknesses").card; recordSeen(l, S);
@@ -1269,6 +1269,58 @@ t("whole review, 7: with no sheet a section's name is plain words", () => {
     const d = drawing(S, null); d.asPlayer = asPlayer; const draw = x => (asPlayer ? x.playerSection(c, sec("defences")) : x.gmSection(c, sec("defences")));
     assert.ok(!/data-ask|Ask about/.test(draw(d))); assert.match(draw(d), /Defences/); const e = drawing(); e.asPlayer = asPlayer; assert.match(draw(e), /<button[^>]*data-ask="defences"[^>]*aria-label="Ask about Defences/);
   }
+});
+
+t("0.4.1: the GM's status says what the party can see, the button what a press does", () => {
+  const c = newCard({}), D0 = sec("defences"), gm = () => { const d = drawing(); d.asPlayer = false; return d.gmSection(c, D0); };
+  const tools = h => [...h.matchAll(/<button[^>]*class="rk-tool"[^>]*data-gm="(\w+)"[^>]*data-tooltip="([^"]*)"[^>]*>(\w+)<\/button>/g)].map(m => m.slice(1));
+  const SHOW = ["show", "Show the whole section to the party", "Show"], HIDE = ["hide", "Hide the whole section from the party", "Hide"];
+  assert.match(gm(), /fa-eye-slash" inert><\/i> Hidden from party</); assert.deepEqual(tools(gm()), [SHOW]);
+  c.known.defences = [D0.lines[0].id];
+  assert.match(gm(), /fa-circle-half-stroke" inert><\/i> Partly shown</); assert.deepEqual(tools(gm()), [SHOW, HIDE]);
+  c.known.defences = "all";
+  assert.match(gm(), /fa-eye" inert><\/i> Shown to party</); assert.deepEqual(tools(gm()), [HIDE]);
+  c.lies.defences = { by: "Ash", lines: [{ text: "AC 1" }] };
+  assert.match(gm(), /Party believes a lie</);
+  /* an eye means one thing on the card: the mark for a fight is another */
+  assert.ok(!/fa-eye/.test(drawing().playerSection(c, D0)));
+});
+t("0.4.1: a hint is Foundry's hint everywhere", () => {
+  for (const f of ["card.mjs", "list.mjs"]) for (const m of readFileSync(new URL(f, dir), "utf8").matchAll(/class="([^"]*rk-(?:note|sec-what|how)[^"]*)"/g)) assert.match(m[1], /^hint /, m[0]);
+});
+t("0.4.1: a window steps off a corner within 12 pixels", () => {
+  const view = { width: 1600, height: 1000 }, want = { left: 100, top: 48, width: 400, height: 300 };
+  assert.equal(freeSpot(want, [{ left: 111, top: 48 }], view).left, 136); assert.equal(freeSpot(want, [{ left: 112, top: 48 }], view).left, 100);
+});
+
+t("0.4.1, review: a change that lands while a window is being drawn again waits for it", async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), w = fakeActor({ id: "wr1", name: "Wolf" }); actors.set("wr1", w); uuids.set("Actor.wr1", w); let drew = 0;
+  const app = await CARD.openCard({ actor: w }); clearTimeout(app.redrawTimer); app.redrawTimer = null; app.wants = null;
+  Object.assign(app, { rendered: false, element: { querySelector: () => null }, facts, sections: S, render() { drew++; this.drawn = this.cardSig(); } }); app.drawn = app.cardSig();
+  resetSettings({ [app.kind]: { ...newCard({ name: "Wolf" }), identified: true } }); CARD.refreshCards({ changed: true });
+  await wait(300); assert.equal(drew, 0, "still being drawn"); app.rendered = true; await wait(300); assert.equal(drew, 1, "then it shows the change");
+  await wait(300); assert.equal(drew, 1); app._onClose = null; app.rendered = false; app.element = null; app.redrawSoon({ force: true }); await wait(300); assert.equal(drew, 1, "closed: nothing waits"); assert.equal(app.wants, null);
+});
+t("0.4.1, review: a card opened from What we know moves to the creature's own card", async () => {
+  const w = fakeActor({ id: "mv1", name: "Wolf", source: "Compendium.x.w" }); actors.set("mv1", w); uuids.set("Actor.mv1", w); let moved = 0, sawActor;
+  const app = Object.assign(Object.create(CARD.CardApp.prototype), { kind: "Compendium_x_w", actor: w, follows: false, moveTo() { moved++; sawActor = this.actor; } });
+  w.update = async d => { assert.equal(app.moving, true, "its own redraw leaves this window alone"); w.flags["angel-recall-knowledge"].kind = d["flags.angel-recall-knowledge.kind"]; };
+  await app.setKind("own"); assert.equal(moved, 1); assert.equal(sawActor, w);
+  w.update = async () => { throw new Error("no"); }; const e = console.error; console.error = () => {};
+  try { await app.setKind("share"); } finally { console.error = e; } assert.equal(app.moving, false); assert.equal(moved, 1);
+});
+t("0.4.1, review: a Lore question goes with the player who asked, drawn or not", async () => {
+  const L = await import("../../scripts/lore.mjs"), ST = await import("../../scripts/store.mjs"), D2 = foundry.applications.api.DialogV2, keep = [D2.wait, game.socket.on, game.users.get, globalThis.document], wait = ms => new Promise(r => setTimeout(r, ms)), made = []; let h;
+  globalThis.document = { activeElement: null, body: {} };
+  D2.wait = o => new Promise(res => { const a = { element: { querySelectorAll: () => [], contains: () => false, isConnected: false }, close() { a.closed = true; res(null); } }; made.push(a); setTimeout(() => o.render({}, a), 10); });
+  game.socket.on = (n, f) => { h = f; }; game.users.get = id => ({ id, isGM: false, viewedScene: "s" }); ST.registerSocket(); L.registerLore();
+  uuids.set("Actor.lq1", fakeActor({ id: "lq1", name: "H", type: "character", skills: { l: { slug: "l", label: "L", lore: true } }, testUserPermission: () => true }));
+  uuids.set("T.lq", { documentName: "Token", uuid: "T.lq", hidden: false, parent: { id: "s" }, actor: fakeActor({ id: "lq2", name: "W", identificationDCs: { standard: { dc: 18 }, lore: [{ dc: 16 }, { dc: 13 }], skills: ["nature"] } }) });
+  const ask = id => h({ type: "loreRequest", requestId: id, actorUuid: "Actor.lq1", targetUuid: "T.lq", slug: "l", section: "attacks" }, "p1");
+  try {
+    ask("a"); await wait(2); h({ type: "loreCancel", requestId: "a" }, "p1"); await wait(30); assert.equal(made[0]?.closed, true, "withdrawn before it was drawn");
+    ask("b"); await wait(30); assert.ok(!made[1].closed); L.onUserConnection({ id: "p2" }, false); assert.ok(!made[1].closed); L.onUserConnection({ id: "p1" }, false); assert.equal(made[1].closed, true, "the asker left");
+  } finally { [D2.wait, game.socket.on, game.users.get, globalThis.document] = keep; }
 });
 
 for (const [name, f] of tests) {

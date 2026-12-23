@@ -55,6 +55,8 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - **What a player could still read** (Angel's call, on Rhea's rule that her players won't poke at the developer console, working-with-rhea section 9): the `cards` setting and whispered cards reach every page, so the console shows the locks and the lies; the roll's total comes from the player's page. Nothing on screen gives them away.
 - `charState` reads `failAt` (rest), `crit` (lock), `tries` and `lastAt` (the step) against `game.time.worldTime`.
 - The Lore ruling: `requestLore` asks the active GM (a popup: No, Easy (DC n), Very easy (DC n), DCs with the character's step); the GM's page keeps the grant (`grantLore`) and `handleAttempt` uses it up.
+- **The Lore question leaves the keyboard alone** (0.4.1): it opens by itself on the GM's page, and Foundry gave the keyboard to its first button, so an Enter meant for the chat answered "It doesn't". Now what had the keyboard keeps it, and the GM answers with a click (or Tab). Two players' questions step off each other instead of opening exactly on top of each other (`stepAside`, place.mjs).
+- The GM's Lore question closes when the player who asked leaves the game, or takes the question back, even before it was drawn. A key held or pressed twice on the picked section doesn't wipe the answer shown (0.4.1).
 
 ## Checks
 - (ak-1) {live} {player} As Test Player, a real click on a section, a skill and Recall Knowledge rolls through PF2e (its check dialog if it shows) and the card shows the result; a success unblurs the section and the name for every page.
@@ -63,6 +65,7 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-4) {live} A critical failure before identification reads as a failure for the player; the GM tools show the critical-failure lock; a later try reads as a failure; Unlock frees the character.
 - (ak-5) {live} {player} A critical failure after identification shows a lie like a success; a later success crosses it out; the GM's Cross the lie out takes it away.
 - (ak-6) {live} {player} A Lore: the GM's popup with No, Easy and Very easy and their DCs; Easy rolls against the easy Lore DC; No tells the player to try another skill.
+- (ak-20) {live} {player} 0.4.1: a Lore question that opens while the GM types in the chat: the typing and its Enter stay in the chat, and the question waits for a click; a second player's question doesn't cover the first.
 - (ak-7) {live} Assurance (a PF2 Test character with Assurance (Occultism)) gives its fixed result with no roll, and the whisper says Assurance.
 - (ak-8) {live} {player} A second and third try say "this try is hard", "very hard"; the whisper's DC rises by 2 and 5; after 10 minutes it is back to normal.
 - (ak-9) {unit} DCs, degrees, likelihoods, results, locks, rests, follow-ups and lies (the unit tests).

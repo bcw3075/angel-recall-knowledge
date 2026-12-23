@@ -17,3 +17,4 @@ What a release did not prove, until it is checked live or dropped. Change record
 - (u-12) [0.4.0] open: Who writes a save into PF2e Toolbelt's Target Helper for an NPC: the update must come from a GM user (review round 1, D4); its source could not be read.
 - (u-13) [0.4.0] open: `select:open` answers for the character list in Foundry's own app and in the browsers the players use, so an open list is never redrawn; one that can't say falls back to the press that opened it.
 - (u-14) [0.4.0] open: The damage-taken card's author is a GM when Encounter Builder, or a player's click through PF2e Toolbelt, applies the damage (D4).
+- (u-15) [0.4.1] open: 0.4.1: a window's rendered flag during a redraw, and a Lore question withdrawn before it was drawn, were tested on a stand-in for Foundry's windows, not on Foundry's own
