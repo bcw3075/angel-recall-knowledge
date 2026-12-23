@@ -382,13 +382,13 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
       const stat = roller.skills?.[slug];
       return { v: `skill:${slug}`, label: name(slug), go: `Roll ${name(slug)}`, ...(dc == null ? { like: "" } : LIKE[likelihood(stat?.mod ?? 0, dc, (stat?.rank ?? 0) >= 1)]) };
     });
-    const lores = Object.values(roller.skills ?? {}).filter(s => s.lore).map(s => ({ v: `lore:${s.slug}`, label: loreName(s.label), go: "Ask the GM", like: "GM decides", tip: "The GM says first whether this Lore applies." }));
+    const lores = Object.values(roller.skills ?? {}).filter(s => s.lore).map(s => ({ v: `lore:${s.slug}`, label: loreName(s.label), go: game.users.activeGM?.isSelf ? "Rule on the Lore" : "Ask the GM", like: "GM decides", tip: "The GM says first whether this Lore applies." }));
     const assur = assuranceSkills(roller).filter(s => recallSkills(this.actor).includes(s)).map(s => ({ v: `assurance:${s}`, label: `Assurance (${name(s)})`, go: `Use Assurance (${name(s)})`, like: `Result ${assuranceTotal(roller, s)}` }));
     const choices = [...skills, ...assur, ...lores];
     const choice = choices.find(c => c.v === this.choice);
     if (!choice) this.choice = null;
     if (!choices.length) return h + this.goHTML(`No skill of ${esc(roller.name)} fits this creature.`);
-    h += `<div class="rk-choices">${choices.map(c => `<button type="button" class="rk-choice" data-choice="${esc(c.v)}" aria-pressed="${c.v === this.choice}" ${c.tip ? `data-tooltip="${esc(c.tip)}"` : ""} ${this.busy ? "disabled" : ""}><span>${esc(c.label)}</span><span class="rk-like">${esc(c.like)}</span></button>`).join("")}</div>`;
+    h += `<div class="rk-choices">${choices.map(c => `<button type="button" class="rk-choice" data-choice="${esc(c.v)}" aria-pressed="${c.v === this.choice}" ${c.tip && !(c.v === this.choice && c.v.startsWith("lore:")) ? `data-tooltip="${esc(c.tip)}"` : ""} ${this.busy ? "disabled" : ""}><span>${esc(c.label)}</span><span class="rk-like">${esc(c.like)}</span></button>`).join("")}</div>`;
     if (this.waitingLore) return h + this.goHTML(`Waiting for the GM to rule on the Lore… <button type="button" data-cancel-lore>Cancel</button>`, choice?.go);
     const words = !game.users.activeGM ? "Needs a GM online." : this.busy ? "Recalling…"
       : `${choice ? "" : "Pick a skill. "}${st.step ? `Asked before, so this DC is ${stepWord(st.step)}.` : choice?.v.startsWith("lore:") ? "The GM says first whether this Lore applies." : "The DC stays secret."}`;

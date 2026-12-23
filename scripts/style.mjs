@@ -43,7 +43,7 @@ const CSS = `
 .${ID}-card .rk-desc p { margin: 0 0 0.25rem; }
 .${ID}-card .rk-wrong { color: var(--color-text-subtle); }
 .${ID}-card .rk-wrong b { font-weight: normal; }
-.${ID}-card .rk-lie { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; padding-inline-start: 0.5rem; border-inline-start: 3px solid var(--color-level-warning); }
+.${ID}-card .rk-lie { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; padding-inline-start: 0.5rem; border-inline-start: 3px double currentColor; }
 .${ID}-card .rk-smudge { display: flex; gap: 0.5rem; padding: 0.25rem 0; filter: blur(4px); opacity: 0.6; }
 .${ID}-card .rk-smudge i { height: 0.6rem; border-radius: 4px; background: var(--color-text-subtle); }
 .${ID}-card .rk-smudge i:nth-child(1) { width: 18%; }
@@ -56,6 +56,7 @@ const CSS = `
 .${ID}-card .rk-tools > summary { cursor: var(--cursor-pointer); }
 .${ID}-card .rk-toolbox { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem 0 0.25rem 1rem; }
 .${ID}-card .rk-char { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
+.${ID}-card .rk-char > :last-child:not(:first-child) { margin-inline-start: auto; }   /* a name too long for one line: its buttons stay at the right */
 .${ID}-card .rk-gmbar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .${ID}-card .rk-apart { margin-top: 0.25rem; padding-top: 0.5rem; border-top: 1px solid var(--rk-line); }
 .${ID}-card p.rk-note:empty, .${ID}-card .rk-gmbar:empty { display: none; }
@@ -100,6 +101,7 @@ const CSS = `
 .${ID}-chat .${ID}-buttons button { flex: 1 1 auto; width: auto; margin: 0; }
 .${ID}-lore-body { display: flex; gap: 0.75rem; align-items: center; }
 .${ID}-lore-body p { margin: 0; }
+.${ID}-lore-how { margin: 0; }
 .${ID}-lore-body img { width: 64px; height: 64px; object-fit: contain; border: 0; }
 `;
 

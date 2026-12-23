@@ -61,7 +61,7 @@ function prompt({ charName, loreLabel, section, targetName, img, easy, veryEasy 
     id: `${ID}-lore-${foundry.utils.randomID()}`,
     window: { title: "Does this Lore apply?", icon: "fa-solid fa-book" },
     classes: [ID, `${ID}-lore`],
-    content: `<div class="${ID}-lore-body">${img ? `<img src="${esc(img)}" alt="">` : ""}<p><b>${esc(charName)}</b> wants to use <b>${esc(loreLabel)}</b> to recall ${section === sectionName("identity") ? `what <b>${esc(targetName)}</b> is` : `the ${esc(section.toLowerCase())} of <b>${esc(targetName)}</b>`}.</p></div>`,
+    content: `<div class="${ID}-lore-body">${img ? `<img src="${esc(img)}" alt="">` : ""}<p><b>${esc(charName)}</b> wants to use <b>${esc(loreLabel)}</b> to recall ${section === sectionName("identity") ? `what <b>${esc(targetName)}</b> is` : `the ${esc(section.toLowerCase())} of <b>${esc(targetName)}</b>`}.</p></div><p class="hint ${ID}-lore-how">Easy: it touches on this creature. Very easy: it is about just this kind of creature.</p>`,
     buttons: [
       { action: "declined", label: "It doesn't" },
       { action: "easy", label: `Easy (DC ${easy})` },

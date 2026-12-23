@@ -14,7 +14,7 @@ import "../../scripts/lore.mjs";
 import "../../scripts/entry.mjs";
 import "../../scripts/main.mjs";
 
-import { freeSpot, placeToKeep } from "../../scripts/place.mjs";
+import { freeSpot, placeToKeep, stepAside } from "../../scripts/place.mjs";
 import { controlHook } from "../../scripts/entry.mjs";
 
 /* every test runs; the run fails at the end if any did (RK-6) */
@@ -1293,6 +1293,15 @@ t("0.4.1: a window steps off a corner within 12 pixels", () => {
   assert.equal(freeSpot(want, [{ left: 111, top: 48 }], view).left, 136); assert.equal(freeSpot(want, [{ left: 112, top: 48 }], view).left, 100);
 });
 
+t("0.4.1, live: two questions of different widths, both in the middle: the second steps down", () => {
+  const was = { inst: foundry.applications.instances, w: globalThis.window.innerWidth, h: globalThis.window.innerHeight }; let at = null;
+  Object.assign(globalThis.window, { innerWidth: 1600, innerHeight: 1000 });
+  const wide = { rendered: true, position: { left: 498, top: 405, width: 604, height: 190 } };
+  foundry.applications.instances = new Map([["a", wide]]);
+  stepAside({ element: { offsetWidth: 538, offsetHeight: 190 }, position: { left: 531, top: 405 }, setPosition: p => { at = p; } });
+  assert.deepEqual(at, { left: 567, top: 441 });
+  Object.assign(globalThis.window, { innerWidth: was.w, innerHeight: was.h }); foundry.applications.instances = was.inst;
+});
 t("0.4.1, review: a change that lands while a window is being drawn again waits for it", async () => {
   const wait = ms => new Promise(r => setTimeout(r, ms)), w = fakeActor({ id: "wr1", name: "Wolf" }); actors.set("wr1", w); uuids.set("Actor.wr1", w); let drew = 0;
   const app = await CARD.openCard({ actor: w }); clearTimeout(app.redrawTimer); app.redrawTimer = null; app.wants = null;

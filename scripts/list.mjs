@@ -44,8 +44,9 @@ class ListApp extends foundry.applications.api.ApplicationV2 {
     const rows = shownRows();
     this.drawn = JSON.stringify(rows);
     if (!rows.length) return `<p class="rk-empty">Nothing learned yet.</p>`;
+    const twice = new Set(rows.map(r => r.name).filter((n, i, all) => all.indexOf(n) !== i));   /* one shared card, one of its own: the same name twice (0.4.1) */
     return rows.map(r => {
-      const sub = `${r.known} of ${SECTIONS.length} sections known${r.partial ? `, ${r.partial} in part` : ""}${gm ? `, ${r.tried ? `${r.tried} character${r.tried === 1 ? "" : "s"} tried` : "nobody tried"}` : ""}`;
+      const sub = `${twice.has(r.name) && r.kind.startsWith("Actor_") ? "Its own card: " : ""}${r.known} of ${SECTIONS.length} sections known${r.partial ? `, ${r.partial} in part` : ""}${gm ? `, ${r.tried ? `${r.tried} character${r.tried === 1 ? "" : "s"} tried` : "nobody tried"}` : ""}`;
       return `<button type="button" class="rk-row" data-kind="${esc(r.kind)}">${r.img ? `<img src="${esc(r.img)}" alt="">` : `<i class="fa-solid fa-paw" inert></i>`}`
         + `<span class="rk-what"><b>${esc(r.name)}</b><span class="rk-sub">${esc(sub)}</span></span></button>`;
     }).join("");

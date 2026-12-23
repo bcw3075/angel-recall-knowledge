@@ -32,11 +32,13 @@ export function openingPlace(key, first) {
 const taken = self => [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})].filter(a => a !== self && a.rendered && a.hasFrame !== false).map(a => a.position);
 
 /* A question Foundry has put in the middle of the screen steps off another window's corner too: two players' Lore questions opened exactly
- * over each other (0.4.1). Its measured size: Foundry's own numbers may not be in yet. */
+ * over each other. Two of different widths share their middle, not their corner, so the middle is what counts (0.4.1). Its measured size:
+ * Foundry's own numbers may not be in yet. */
 export function stepAside(app) {
   const el = app.element, width = el.offsetWidth, height = el.offsetHeight, view = { width: window.innerWidth, height: window.innerHeight };
   const at = { left: app.position.left ?? (view.width - width) / 2, top: app.position.top ?? (view.height - height) / 2 };
-  const { left, top } = freeSpot({ ...at, width, height }, taken(app), view);
+  const others = taken(app).flatMap(p => [p, { left: p.left + (p.width - width) / 2, top: p.top + (p.height - height) / 2 }]);
+  const { left, top } = freeSpot({ ...at, width, height }, others, view);
   if (left !== at.left || top !== at.top) app.setPosition({ left, top });
 }
 

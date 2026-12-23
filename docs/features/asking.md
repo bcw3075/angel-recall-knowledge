@@ -57,6 +57,7 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - The Lore ruling: `requestLore` asks the active GM (a popup: No, Easy (DC n), Very easy (DC n), DCs with the character's step); the GM's page keeps the grant (`grantLore`) and `handleAttempt` uses it up.
 - **The Lore question leaves the keyboard alone** (0.4.1): it opens by itself on the GM's page, and Foundry gave the keyboard to its first button, so an Enter meant for the chat answered "It doesn't". Now what had the keyboard keeps it, and the GM answers with a click (or Tab). Two players' questions step off each other instead of opening exactly on top of each other (`stepAside`, place.mjs).
 - The GM's Lore question closes when the player who asked leaves the game, or takes the question back, even before it was drawn. A key held or pressed twice on the picked section doesn't wipe the answer shown (0.4.1).
+- The Lore question says what its answers mean (easy: it touches on this creature; very easy: it is about just this kind), GM Core's unspecific and specific Lore; the DCs are PF2e's own `identificationDCs`. Two questions of different widths step apart too: Foundry centres both, so their middles are compared (0.4.1).
 
 ## Checks
 - (ak-1) {live} {player} As Test Player, a real click on a section, a skill and Recall Knowledge rolls through PF2e (its check dialog if it shows) and the card shows the result; a success unblurs the section and the name for every page.

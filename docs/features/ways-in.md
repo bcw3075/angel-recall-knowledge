@@ -22,6 +22,7 @@ How a card opens: the brain button, PF2e HUD's Recall Knowledge button, PF2e's o
 - "What we know" (0.3.0): each row is a real button in Foundry's look; it opens beside where a card opens, as tall as its rows, and grows as the party learns of more creatures, until someone sets its height by hand; its place and a size set by hand are remembered (`place.mjs`, card).
 - With nothing to list it says "Nothing learned yet." first and how to ask under it, as a hint (0.4.1).
 - The list waits to redraw while a row is pressed or the list is being drawn, so a press on a row always opens it (0.4.1).
+- Two rows of one name (the shared card, and a creature given its own): the own card's line starts "Its own card:" (0.4.1).
 - `rowsFor` (rules.mjs since 0.2.0, so it is unit-tested) lists cards: players see one only once they know something on it (its name only once identified), counted as the card shows it (`partyState`); a player gets no row for a creature the GM keeps off the cards (0.2.0). A forgotten card's chat button says "That card was forgotten" (0.2.0).
 - **"What we know" in a fight** (0.4.0): a card that holds only what was seen in a fight is listed too ("Unknown creature", so many in part), and the open list redraws only when one of its rows changes (`refreshList`), not at every blow.
 
