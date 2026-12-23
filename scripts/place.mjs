@@ -31,6 +31,11 @@ export function openingPlace(key, first) {
   return freeSpot({ ...first, ...saved }, taken, { width: window.innerWidth, height: window.innerHeight });
 }
 
+/* a window that fits its height to its rows (`app.fitted`) keeps doing so until someone changes the height */
+export const sizedByHand = key => game.settings.get(ID, "places")?.[key]?.height !== undefined;
+/* what to keep of a place: not a height the window chose itself */
+export const placeToKeep = (now, fitted) => { const { height, ...rest } = now; return height === fitted ? rest : now; };
+
 /* A window's `_onPosition`: its first call is the opening itself; after that a change is the user's, unless
  * the browser window changed size and Foundry only pushed ours back inside it. */
 export function rememberPlace(app, key, position) {
@@ -39,8 +44,9 @@ export function rememberPlace(app, key, position) {
   const was = app.lastPlace;
   app.lastPlace = { ...now, view };
   if (!was || was.view !== view || ["left", "top", "width", "height"].every(k => was[k] === now[k])) return;
+  if (app.fitted && now.height === app.fitted && was.height !== now.height) return;   /* the list growing by itself */
   clearTimeout(app.placeTimer);
   app.placeTimer = setTimeout(() => {
-    game.settings.set(ID, "places", { ...game.settings.get(ID, "places"), [key]: now }).catch(e => console.warn(`${ID} |`, e));
+    game.settings.set(ID, "places", { ...game.settings.get(ID, "places"), [key]: placeToKeep(now, app.fitted) }).catch(e => console.warn(`${ID} |`, e));
   }, 400);
 }

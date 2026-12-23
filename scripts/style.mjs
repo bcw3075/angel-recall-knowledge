@@ -15,7 +15,7 @@ const CSS = `
 .${ID}-card .rk-head h2 { margin: 0; border: 0; font-size: var(--font-size-28); color: var(--color-text-emphatic); }
 .${ID}-card .rk-wrap > .rk-note { flex: none; margin: 0.5rem 1rem 0; }
 
-.${ID}-card .rk-card { flex: 1 1 0; min-height: 4rem; overflow-y: auto; margin-top: 0.25rem; padding: 0.25rem 0.5rem 0; mask-image: linear-gradient(transparent, black 0.5rem); scrollbar-gutter: stable; }
+.${ID}-card .rk-card { flex: 1 1 0; min-height: 4rem; overflow-y: auto; margin-top: 0.25rem; padding: 0.5rem 0.5rem 0; mask-image: linear-gradient(transparent, black 1rem); scrollbar-gutter: stable; }
 .${ID}-card .rk-sec { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; border-inline-start: 3px solid transparent; border-bottom: 1px solid var(--rk-line); cursor: var(--cursor-pointer); }
 .${ID}-card .rk-sec:last-child { border-bottom: 0; }
 .${ID}-card, .${ID}-list { --rk-line: color-mix(in srgb, var(--color-text-subtle) 35%, transparent); --rk-tint: color-mix(in srgb, var(--color-text-primary) 8%, transparent); }
@@ -34,7 +34,8 @@ const CSS = `
 .${ID}-card .rk-line.rk-known::before, .${ID}-card details.rk-known > summary::before { content: "\\2713  "; color: var(--color-level-success-border); font-weight: bold; }
 .${ID}-card .rk-desc { margin: 0.25rem 0 0.25rem 1rem; color: var(--color-text-secondary); cursor: auto; user-select: text; }
 .${ID}-card .rk-desc p { margin: 0 0 0.25rem; }
-.${ID}-card .rk-wrong { color: var(--color-text-secondary); }
+.${ID}-card .rk-wrong { color: var(--color-text-subtle); }
+.${ID}-card .rk-wrong b { font-weight: normal; }
 .${ID}-card .rk-lie { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; padding-inline-start: 0.5rem; border-inline-start: 3px solid var(--color-level-warning); }
 .${ID}-card .rk-smudge { display: flex; gap: 0.5rem; padding: 0.25rem 0; filter: blur(4px); opacity: 0.6; }
 .${ID}-card .rk-smudge i { height: 0.6rem; border-radius: 4px; background: var(--color-text-subtle); }
@@ -69,6 +70,8 @@ const CSS = `
 .${ID}-card .rk-gobar .rk-note { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 .${ID}-card .rk-go { flex: none; width: 12rem; white-space: normal; min-height: 2.25rem; height: auto; font-weight: bold; }
 .${ID}-card .rk-go:not(:disabled) { --button-background-color: var(--color-warm-1); --button-border-color: var(--color-warm-1); --button-text-color: var(--color-cool-5); }
+/* a greyed Roll is quieter than the card above it */
+.${ID}-card .rk-go:disabled { background: none; border-color: var(--rk-line); }
 .${ID}-card .rk-gmfoot button:disabled { pointer-events: none; }   /* so the reason on its wrapper shows */
 .${ID}-card .rk-gmfoot { padding-bottom: 0.5rem; border-bottom: 1px solid var(--rk-line); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 

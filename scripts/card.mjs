@@ -195,7 +195,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     const f = this.facts;
     const title = named ? f.name : "Unknown creature";
     const sub = named ? f.head || "" : "Level ?";
-    const hint = this.asSeen ? "This creature's sheet is no longer here: the card shows what the party learned, as last seen." : "";
+    const hint = this.asSeen ? "This creature's sheet is no longer here. This is what the party learned." : "";
     return `<header class="rk-head"><h2>${esc(title)}</h2><span class="rk-sub">${esc(sub)}</span></header>${hint ? `<p class="rk-note">${esc(hint)}</p>` : ""}`
       + `<div class="rk-card">${this.gmView ? this.gmToolsHTML(card) : ""}${this.sections.map(s => (this.gmView ? this.gmSection(card, s) : this.playerSection(card, s))).join("")}</div>`;
   }
@@ -210,7 +210,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
    * Show and Hide, each in its own place at the right edge */
   sectionShell(s, status, body, { mark = "", tools = "", note = "" } = {}) {
     const hint = sectionHint(s.key);
-    const picked = this.picked === s.key;
+    const picked = this.picked === s.key && !this.asSeen;
     return `<section class="rk-sec${picked ? " rk-picked" : ""}" data-sec="${s.key}">`
       + `<div class="rk-sec-head"><button type="button" class="rk-ask" data-ask="${s.key}" aria-pressed="${picked}" aria-label="Ask about ${esc(s.name)}${hint ? `: ${esc(hint)}` : ""}">`
       + `<span class="rk-sec-name">${esc(s.name)}${hint ? ` <span class="rk-sec-what">${esc(hint)}</span>` : ""}</span></button>`
@@ -247,7 +247,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     /* a lie that only left things out said there was nothing (more) to know: struck only when it did leave something out */
     const kept = new Set(lines.map(l => l.id).filter(Boolean));
     if (!texts.length && s.lines.some(l => !kept.has(l.id))) texts = [kept.size ? "Nothing more notable" : "Nothing notable"];
-    return texts.map(t => `<div class="rk-wrong"><s>${esc(t)}</s> turned out wrong</div>`).join("");
+    return texts.map(t => `<div class="rk-wrong"><b>Turned out wrong:</b> <s>${esc(t)}</s></div>`).join("");
   }
 
   gmSection(card, s) {
@@ -282,7 +282,7 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       const all = SECTION_KEYS.every(k => card.known?.[k] === "all");
       const why = this.asSeen ? "This creature's sheet is no longer here, so there is nothing more to show." : all ? "The party already knows every section." : "Show every section to the party (a creature they already know)";
       out += `<div class="rk-gmfoot"><label class="rk-check"><input type="checkbox" data-as-player ${this.asPlayer ? "checked" : ""}> See it as the players do</label>`
-        + (this.gmView ? `<span data-tooltip="${esc(why)}"><button type="button" data-gm="showAll" ${this.asSeen || all ? "disabled" : ""}><i class="fa-solid fa-eye" inert></i> Show all</button></span>` : "") + `</div>`;
+        + (this.gmView ? `<span data-tooltip="${esc(why)}"><button type="button" data-gm="showAll" ${this.asSeen || all ? "disabled" : ""}><i class="fa-solid fa-eye" inert></i> Show all to the party</button></span>` : "") + `</div>`;
     }
     return `<footer class="rk-foot">${out}${this.askHTML(card)}</footer>`;
   }
@@ -294,7 +294,8 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
 
   askHTML(card) {
     const said = this.message ? `<p class="rk-result" role="status">${esc(this.message)}</p>` : "";
-    if (this.asSeen) return said + this.goHTML("Nobody can ask about it now. Meet it again to ask more.");
+    /* no sheet, so nobody can roll: no button that could never work */
+    if (this.asSeen) return `${said}<p class="rk-note">${SECTION_KEYS.every(k => card.known?.[k] === "all") ? "The party knows everything here." : "Nobody can ask about it now. Meet it again to ask more."}</p>`;
     if (!this.picked) return said + this.goHTML(`<span class="rk-lead" data-tooltip="A success shows the whole section to the party, and the creature's name. A critical success shows a little more.">Pick a section to ask about it. <i class="fa-solid fa-circle-info" inert></i></span>`);
     const list = characters();
     if (!list.some(a => a.id === this.charId)) this.charId = defaultChar(list);
@@ -339,11 +340,11 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
     if (!chars.length) h += `<p class="rk-note">Nobody has tried yet.</p>`;
     for (const [key, ch] of chars) {
       const st = charState(card, key, now);
-      const words = [st.crit ? "locked by a critical failure, so every try fails until you unlock them" : null, st.resting ? `resting, about ${minutes(st.restLeft)} min left` : null, st.step ? `next try ${stepWord(st.step)}` : null].filter(Boolean);
-      h += `<div class="rk-char"><span><b>${esc(ch.name ?? key)}</b>: ${esc(words.join("; ") || "free to try")}</span><div class="rk-gmbar">`
-        + (st.crit ? `<button type="button" data-gm="unlock" data-key="${esc(key)}">Unlock</button>` : "")
+      const words = [st.crit ? "locked out by a critical failure" : null, st.resting ? `resting ${minutes(st.restLeft)} more min` : null, st.step ? `next try ${stepWord(st.step)}` : null].filter(Boolean);
+      h += `<div class="rk-char"><span><b>${esc(ch.name ?? key)}</b>: ${esc(words.join(", ") || "free to try")}</span><div class="rk-gmbar">`
+        + (st.crit ? `<button type="button" data-gm="unlock" data-key="${esc(key)}" data-tooltip="Until you do, every try of theirs fails and reads as an ordinary failure.">Unlock</button>` : "")
         + (st.resting && !st.crit ? `<button type="button" data-gm="endRest" data-key="${esc(key)}">End the rest</button>` : "")
-        + (st.step ? `<button type="button" data-gm="resetTries" data-key="${esc(key)}">Back to the normal DC</button>` : "")
+        + (st.step ? `<button type="button" data-gm="resetTries" data-key="${esc(key)}" data-tooltip="Their next try is back at the normal DC.">Normal DC</button>` : "")
         + `</div></div>`;
     }
     h += `<div class="rk-gmbar"><button type="button" data-gm="restAll" data-tooltip="On every card: ends each character's rest and puts their DCs back to normal. Locks stay.">Rest the party 10 minutes</button></div>`;
@@ -353,9 +354,10 @@ class CardApp extends foundry.applications.api.ApplicationV2 {
       const src = sourceOf(this.actor);
       const srcName = src ? fromUuidSync(src, { strict: false })?.name : null;
       const shared = src && kindOf(this.actor) === safeKey(src);
-      h += `<p class="rk-note">${shared ? `This card is shared by every ${esc(srcName ?? "creature from the same compendium entry")}.` : src ? `${esc(this.actor.name)} has its own card${own ? "" : " (renamed from its compendium entry)"}.` : ""}</p><div class="rk-gmbar">`
-        + (shared ? `<button type="button" data-kind-set="own">Give it its own card</button>` : src ? `<button type="button" data-kind-set="share">Share the ${esc(srcName ?? "compendium")} card</button>` : "")
-        + `</div><label class="rk-check"><input type="checkbox" data-off ${offCards(this.actor) ? "checked" : ""}> Keep this creature off the cards <span class="rk-sub">Players get no card for it.</span></label>`;
+      if (src) h += `<div class="rk-char"><span class="rk-note">${shared ? `This card is shared by every ${esc(srcName ?? "creature from the same compendium entry")}.` : src ? `${esc(this.actor.name)} has its own card${own ? "" : " (renamed from its compendium entry)"}.` : ""}</span><div class="rk-gmbar">`
+        + (shared ? `<button type="button" data-kind-set="own">Give it its own card</button>` : src ? `<button type="button" data-kind-set="share">Use the shared ${esc(srcName ?? "compendium")} card</button>` : "")
+        + `</div></div>`;
+      h += `<label class="rk-check"><input type="checkbox" data-off ${offCards(this.actor) ? "checked" : ""}> Keep this creature off the cards <span class="rk-sub">Players get no card for it.</span></label>`;
     }
     h += `<div class="rk-gmbar rk-apart"><button type="button" data-gm="forget"><i class="fa-solid fa-trash" inert></i> Forget this card</button></div>`;
     return `<details class="rk-tools" ${this.toolsOpen ? "open" : ""}><summary data-gm-tools><b>GM tools</b> <span class="rk-sub">${esc(sum)}</span></summary><div class="rk-toolbox">${h}</div></details>`;

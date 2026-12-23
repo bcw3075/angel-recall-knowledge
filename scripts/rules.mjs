@@ -397,8 +397,8 @@ export function whisperWords({ o, who, target, section, bonus = "", lie = "", st
     : o.kind !== "lie" ? "Tell them: nothing certain."
     : o.repeat ? "Tell them: nothing new."
     : o.truthful ? `Shown to the party: ${section}.` : `Tell them: ${lie}`;
-  const hard = [stepWord(step), loreEase ? `${loreEase.replace("-", " ")} Lore` : ""].filter(Boolean).join(", ");
-  const roll = `${who} on ${target}, ${section}: ${stat} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc}${hard ? `, ${hard}` : ""}: ${DEGREE_WORDS[degree]}.`;
+  const hard = `${stepWord(step) ? `, ${stepWord(step)}` : ""}${loreEase ? ` (${loreEase.replace("-", " ")} Lore)` : ""}`;
+  const roll = `${who} on ${target}, ${section}: ${stat} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc}${hard}: ${DEGREE_WORDS[degree]}.`;
   const lock = `${who} is locked out of this creature until you unlock them.`;
   const note = o.kind === "truth" ? (exposed.length ? `They now see that what they believed about ${exposed.join(" and ")} was wrong.` : "")
     : o.kind === "locked" ? `${who} is under a critical-failure lock: every try reads as a failure until you unlock them.`

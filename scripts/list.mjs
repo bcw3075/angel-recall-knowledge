@@ -5,7 +5,7 @@ import { cards, offCards } from "./store.mjs";
 import { SECTIONS, SECTION_KEYS } from "./sections.mjs";
 import { rowsFor } from "./rules.mjs";
 import { openKind } from "./card.mjs";
-import { openingPlace, rememberPlace, mapLeft } from "./place.mjs";
+import { openingPlace, rememberPlace, sizedByHand, mapLeft } from "./place.mjs";
 
 let app = null;
 
@@ -20,11 +20,24 @@ function shownRows() {
   return rowsFor(all, gm, SECTION_KEYS).filter(r => gm || !hiddenFromPlayers(all[r.kind]));
 }
 
+const rowsHeight = () => Math.min(520, 100 + 60 * Math.max(1, shownRows().length));
+
 class ListApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = { id: `${ID}-list`, classes: [`${ID}-list`], window: { title: "What we know", icon: "fa-solid fa-book-open", resizable: true }, position: { width: 420, height: 520 } };
-  /* beside where a card opens, so opening one from the list doesn't cover it; no taller than its rows the first time */
-  constructor() { super({ position: openingPlace("list", { left: mapLeft() + 572, top: 48, width: 420, height: Math.min(520, 100 + 60 * Math.max(1, shownRows().length)) }) }); }
+  /* beside where a card opens, so opening one from the list doesn't cover it; as tall as its rows until someone sizes it */
+  constructor() {
+    super({ position: openingPlace("list", { left: mapLeft() + 572, top: 48, width: 420, height: rowsHeight() }) });
+    if (!sizedByHand("list")) this.fitted = Math.round(this.position.height);
+  }
   _onPosition(position) { super._onPosition(position); rememberPlace(this, "list", position); }
+  /* a creature learned about while the list is open makes room for its row */
+  async _onRender(context, options) {
+    await super._onRender(context, options);
+    const height = rowsHeight();
+    if (!this.fitted || height === this.fitted || Math.round(this.position.height) !== this.fitted) return;
+    this.fitted = height;
+    this.setPosition({ height });
+  }
   _renderHTML() {
     const gm = game.user.isGM;
     const rows = shownRows();

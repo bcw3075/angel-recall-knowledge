@@ -14,7 +14,7 @@ import "../../scripts/lore.mjs";
 import "../../scripts/entry.mjs";
 import "../../scripts/main.mjs";
 
-import { freeSpot } from "../../scripts/place.mjs";
+import { freeSpot, placeToKeep } from "../../scripts/place.mjs";
 import { controlHook } from "../../scripts/entry.mjs";
 
 /* every test runs; the run fails at the end if any did (RK-6) */
@@ -524,6 +524,12 @@ t("windows: a free spot, stepped by a title bar, inside the screen", () => {
   assert.ok(freeSpot(want, [{ left: 440, top: 120 }], { width: 1000, height: 760 }), "ends when there is no room left to step");
   assert.deepEqual(freeSpot({ ...want, left: 1040, top: 360 }, [{ left: 1040, top: 360 }], view), { ...want, left: 1004, top: 324 }, "from the bottom corner it steps up and left");
 });
+t("windows: a height the list chose itself isn't kept, one set by hand is", () => {
+  const now = { left: 5, top: 6, width: 420, height: 160 };
+  assert.deepEqual(placeToKeep(now, 160), { left: 5, top: 6, width: 420 }, "moved only");
+  assert.deepEqual(placeToKeep({ ...now, height: 300 }, 160), { ...now, height: 300 }, "sized by hand");
+  assert.deepEqual(placeToKeep(now, undefined), now, "a card keeps its whole place");
+});
 t("the toolbar button: a GM's joins Fights when that group is there, a player's stays in Token Controls", () => {
   let hook; const on = Hooks.on; Hooks.on = (n, f) => { if (n === "getSceneControlButtons") hook = f; }; controlHook(); Hooks.on = on;
   const id = "angel-recall-knowledge-recall", bar = (gm, groups) => { game.user.isGM = gm; const c = Object.fromEntries(groups.map(g => [g, { tools: {} }])); hook(c); game.user.isGM = true; return c; };
@@ -554,7 +560,7 @@ t("the GM's whisper says first what to tell the players", () => {
   assert.equal(whisperWords({ ...base, o: { kind: "locked" }, degree: 3 }).lead, "Tell them: nothing certain.");
   assert.equal(whisperWords({ ...base, o: { kind: "lie", repeat: true } }).lead, "Tell them: nothing new.");
   assert.match(whisperWords({ ...base, o: { kind: "lie", truthful: true } }).lead, /^Shown to the party/);
-  assert.match(whisperWords({ ...base, o: { kind: "truth" }, step: 0, loreEase: "very-easy", degree: 2 }).roll, /DC 20, very easy Lore: success/);
+  assert.match(whisperWords({ ...base, o: { kind: "truth" }, step: 0, loreEase: "very-easy", degree: 2 }).roll, /DC 20 \(very easy Lore\): success/);
   assert.equal(stepWord(9), "incredibly hard");
 });
 
