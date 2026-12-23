@@ -27,7 +27,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import { ID, SOCKET, esc } from "./ids.mjs";
+import { ID, SOCKET, esc, loreName } from "./ids.mjs";
 import { onSocket, resolveActor, kindOf, baseDC, grantLore, cardOf, charKey, mayAsk } from "./store.mjs";
 import { charState, dcFor } from "./rules.mjs";
 import { sectionName } from "./sections.mjs";
@@ -59,7 +59,7 @@ function promptData({ roller, target, slug, section }) {
   const card = cardOf(kindOf(target, true));
   const step = card ? charState(card, charKey(roller), game.time.worldTime).step : 0;
   return {
-    charName: roller.name, loreLabel: roller.skills?.[slug]?.label ?? slug, section: sectionName(section), targetName: target.name,
+    charName: roller.name, loreLabel: loreName(roller.skills?.[slug]?.label ?? slug), section: sectionName(section), targetName: target.name,
     img: target.prototypeToken?.texture?.src ?? target.img,
     easy: dcFor(baseDC(target, "easy"), step), veryEasy: dcFor(baseDC(target, "very-easy"), step),
   };

@@ -51,6 +51,9 @@ const CSS = `
 .${ID}-card .rk-gmbar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .${ID}-card .rk-apart { margin-top: 0.25rem; padding-top: 0.5rem; border-top: 1px solid var(--rk-line); }
 .${ID}-card p.rk-note:empty, .${ID}-card .rk-gmbar:empty { display: none; }
+/* in the dark theme Foundry draws an empty tick box and a field with no edge, in nearly the window's own colour */
+.${ID}-card label.rk-check input[type="checkbox"]:not(:checked) { --checkbox-background-color: var(--color-text-subtle); --checkbox-font-weight: unset; }
+.${ID}-card select, .${ID}-card textarea { border-color: var(--color-text-subtle); }
 .${ID}-card label.rk-check { display: flex; align-items: center; gap: 0.25rem; }
 
 .${ID}-card .rk-foot { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem; border-top: 1px solid var(--rk-line); background: var(--rk-tint); }

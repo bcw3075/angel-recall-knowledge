@@ -40,6 +40,7 @@ class ListApp extends foundry.applications.api.ApplicationV2 {
     const at = content.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
     content.innerHTML = `<p class="rk-how">To ask about a creature, target it and press Recall Knowledge.</p><div class="rk-rows">${html}</div>`;
     content.querySelector(".rk-rows").scrollTop = top;
+    for (const img of content.querySelectorAll("img")) img.addEventListener("error", () => { const i = document.createElement("i"); i.className = "fa-solid fa-paw"; i.inert = true; img.replaceWith(i); });   /* its picture is gone from the server */
     for (const row of content.querySelectorAll("[data-kind]")) {
       row.addEventListener("click", () => { openKind(row.dataset.kind); });
       if (row.dataset.kind === at) row.focus({ preventScroll: true });

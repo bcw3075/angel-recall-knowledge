@@ -1,6 +1,6 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
-import { ID, SOCKET, esc, safeKey } from "./ids.mjs";
+import { ID, SOCKET, esc, safeKey, loreName } from "./ids.mjs";
 import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords } from "./rules.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
@@ -255,7 +255,7 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
     content: `<div class="${ID}-chat"><p>${esc(text)}</p><div class="${ID}-buttons"><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button></div></div>`,
     flags,
   });
-  const stat = roller.skills?.[slug]?.label ?? slug;
+  const skill = roller.skills?.[slug], label = skill?.label ?? slug, stat = skill?.lore ? loreName(label) : label;
   const lie = o.kind === "lie" && !o.repeat ? card.lies?.[o.sec] : null;
   const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable." : "";
   const w = whisperWords({ o, who: roller.name, target: target.name, section: sectionName(o.sec), bonus: o.bonus ? sectionName(o.bonus.sec) : "", lie: lieText, stat: `${stat}${assurance ? " (Assurance)" : ""}`, total, nat, dc, step, degree, loreEase, exposed: (o.exposed ?? []).map(sectionName) });
