@@ -41,6 +41,7 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - **The clock set back** (0.2.2): a rest or a harder DC still running has as long left as before, and one that had ended stays ended (`onClockBack`); before, a rest lasted until the clock caught up.
 - **The GM's whisper leads with what to say** (0.3.0; `whisperWords`): "Tell them this lie: <the lie>", "Tell them: nothing certain." or "Shown to the party: Defences." (with the creature's name when this try gave it away) in bold, then "Test Hero on Dire Wolf, Defences: Nature 3 (d20 1) vs DC 20, hard: critical failure.", then what follows from it, such as a lie the players now see was wrong. Before, a lie sat in the middle of the third paragraph.
 - **A harder DC is said in GM Core's one word** (0.3.0; `stepWord`): "hard", "very hard", "incredibly hard"; the normal DC says nothing (it read "DC 20 (harder (hard))").
+- **A GM's roll on a creature kept off the cards stays with the GM** (0.4.2): for the players such a creature isn't one, so the try posts no public line (it named the creature, or at least gave away that there was something to recall), teaches its card nothing and locks or rests nobody: another creature may share that card. The GMs get a whisper, "Only you see this: … is kept off the cards.", with the roll, the DC and the degree, and the window says the same. To share something after all, untick the mark first (Angel's call: a whisper that also taught the card would have shown on the card of a plain creature of its kind).
 ## How it works
 - The public line for "What it is" reads "Ash recalls what Hydra is." (the other sections: "Ash recalls Hydra's weaknesses.").
 - The player's page rolls through PF2e's own action (`rollCheck`: its `use` with `message: { create: false }`) and sends the total and the d20 to the active GM's page (`request` with "attempt"), which checks the sender owns the character, the skill fits (or the Lore ruling it granted), works out the DC (`baseDC` plus the step), the degree (`degreeOf`) and the result (`applyAttempt`), writes the card, posts a public line ("Ash recalls Hydra's weaknesses.") and the GM's whisper, and replies with the player's words.
@@ -81,6 +82,8 @@ A try: the roll through PF2e, the DC, the degree, what it reveals, the locks and
 - (ak-15) {live} {player} 0.2.2: two critical failures on one section, the first lie struck through between them: the second reads differently and the first stays struck.
 - (ak-16) {live} 0.2.2: the world clock set back during a rest: the rest has as long left as before.
 - (ak-17) {unit} 0.2.2: lies with the other section known, second lies, tiny numbers, no-type creatures, the clock (the unit tests).
+- (ak-21) {live} {player} 0.4.2: a GM rolls on a creature marked "Keep this creature off the cards": nothing new in Test Player's chat or What we know, a whisper to the GMs with the roll and the degree, no card made or changed; unmarked, the same roll is public as always.
+- (ak-22) {unit} 0.4.2: every degree of such a try, and the shared card left alone (the unit tests).
 ## Traps
 
 ## Open items

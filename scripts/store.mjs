@@ -1,7 +1,7 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey, loreName } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords, settleFightLies } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords, secretWords, settleFightLies } from "./rules.mjs";
 import { clearSight, notePlain } from "./sight.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
@@ -91,6 +91,19 @@ export function mayAsk(target, targetUuid, user) {
 export const offCards = actor => !!(actor?.getFlag?.(ID, "none") || baseActorOf(actor)?.getFlag?.(ID, "none"));
 /* Only creatures (hazards are a later slice), and not ones the GM keeps off the cards (for players). */
 export const isCardable = (actor, user = game.user) => actor?.type === "npc" && (user?.isGM || !offCards(actor));
+/* Is this card one of a creature the GM keeps off the cards, so no player gets a row for it or may open it (RK-10)? With its creature gone, as it was
+ * when it left (`off`, 0.4.2): its name must not come back into the players' list because the GM deleted it. */
+export function cardOff(card) {
+  const a = card?.ref ? fromUuidSync(card.ref, { strict: false }) : null;
+  return a ? offCards(a) : !!card?.off;
+}
+/* a creature's picture when no token of its is at hand (a random token image is a pattern, not a picture) */
+const pictureOf = a => { const src = a?.prototypeToken?.texture?.src; return src && !src.includes("*") ? src : a?.img; };
+/* A card out of the players' sight because of the creature it is named after, now used by another one that isn't kept off: it becomes that one's (0.4.2). */
+function freeCard(card, actor, img = null) {
+  if (!actor || actor.pack || offCards(actor) || !cardOff(card)) return;
+  card.name = actor.name; card.ref = refOf(actor); card.img = img ?? pictureOf(actor); delete card.off;
+}
 export const refOf = actor => baseActorOf(actor)?.uuid ?? actor?.uuid ?? "";
 export const charKey = actor => (actor?.isToken ? actor.token?.actorId : actor?.id) ?? "";
 
@@ -180,6 +193,8 @@ async function prefer(card, target, kind) {
   if (!card.ref || card.ref === ref) return { take: true };
   const old = await refActor(card, kind);
   if (!old) return { take: true };
+  /* a creature kept off the cards never lends its name to a card another one uses, nor keeps it there (0.4.2) */
+  if (offCards(target) !== offCards(old)) return offCards(old) ? { take: true } : { take: false, old };
   const entry = fromUuidSync(sourceOf(target), { strict: false });
   const plain = a => !adjusted(a) && !!entry?.name && plainName(baseActorOf(a)?.name ?? a?.name) === plainName(entry.name);
   return plain(target) && !plain(old) ? { take: true } : { take: false, old };
@@ -200,7 +215,8 @@ export async function handleAttempt(data, user) {
   const sec = data.section;
   if (!SECTION_KEYS.includes(sec)) return { ok: false, text: "Unknown section." };
   const slug = String(data.statistic ?? "");
-  await settleKind(target);
+  const secret = offCards(target);   /* only a GM gets this far with one kept off the cards: the try stays with the GM (0.4.2) */
+  if (!secret) await settleKind(target);
   const kind = kindOf(target, true);
   let loreEase = null;
   if (data.loreRequestId) {
@@ -221,6 +237,7 @@ export async function handleAttempt(data, user) {
   if (!Number.isFinite(total)) return { ok: false, text: "No roll." };
   const now = game.time.worldTime;
   const key = charKey(roller);
+  if (secret) return secretTry({ roller, target, kind, sec, base, key, now, total, nat, slug, loreEase, assurance: !!data.assurance });
   /* the creature is read before the one write queue, without enriching its descriptions (RK-18) */
   const facts = await readFacts(target, { lore: cardOf(kind)?.lore ?? "", enrich: false });
   const had = !!cardOf(kind);
@@ -231,7 +248,7 @@ export async function handleAttempt(data, user) {
   const r = await mutate(async all => {
     const made = !had && all[kind] ? await prefer(all[kind], target, kind) : null;   /* another try made the card while this one was read */
     const card = all[kind] ?? newCard({ name: target.name, img, ref: refOf(target) });
-    if (made ? made.take : preferIt) { card.name = target.name; card.ref = refOf(target); if (isToken && img) card.img = img; }
+    if (made ? made.take : preferIt) { freeCard(card, target, img); card.name = target.name; card.ref = refOf(target); delete card.off; if (isToken && img) card.img = img; }
     card.src = sourceOf(target) || card.src || "";
     const st = charState(card, key, now);
     const dc = dcFor(base, st.step);
@@ -256,6 +273,24 @@ export async function handleAttempt(data, user) {
   return { ok: true, text, kind: o.kind === "lie" ? "truth" : o.kind === "locked" ? "nothing" : o.kind, cardKind: kind };
 }
 
+/* A GM's try on a creature kept off the cards (0.4.2): for the players it isn't a creature, so nothing is said in public chat and its card, which
+ * another creature may share, learns nothing and locks nobody. The GMs alone get the roll and its degree. */
+async function secretTry({ roller, target, kind, sec, base, key, now, total, nat, slug, loreEase, assurance }) {
+  const { step } = charState(cardOf(kind) ?? newCard({}), key, now), dc = dcFor(base, step), degree = degreeOf(total, dc, nat);
+  const w = secretWords({ who: roller.name, target: target.name, section: sectionName(sec), stat: statName(roller, slug, assurance), total, nat, dc, step, degree, loreEase });
+  await ChatMessage.implementation.create({
+    speaker: { alias: "Recall Knowledge" },
+    whisper: ChatMessage.getWhisperRecipients("GM").map(u => u.id),
+    content: `<div class="${ID}-chat ${ID}-gm"><p><b>${esc(w.lead)}</b></p><p>${esc(w.roll)}</p><p class="${ID}-note">${esc(w.note)}</p></div>`,
+    flags: { [ID]: { kind, card: true } },
+  });
+  return { ok: true, text: w.answer, kind: "secret", cardKind: kind };
+}
+function statName(roller, slug, assurance) {
+  const skill = roller.skills?.[slug], label = skill?.label ?? slug;
+  return `${skill?.lore ? loreName(label) : label}${assurance ? " (Assurance)" : ""}`;
+}
+
 async function postCards({ roller, target, kind, text, o, dc, degree, total, nat, slug, loreEase, assurance, step, sections, card }) {
   const flags = { [ID]: { kind, card: true } };
   await ChatMessage.implementation.create({
@@ -263,10 +298,9 @@ async function postCards({ roller, target, kind, text, o, dc, degree, total, nat
     content: `<div class="${ID}-chat"><p>${esc(text)}</p><div class="${ID}-buttons"><button type="button" class="${ID}-open" data-kind="${esc(kind)}"><i class="fa-solid fa-brain"></i> Open the card</button></div></div>`,
     flags,
   });
-  const skill = roller.skills?.[slug], label = skill?.label ?? slug, stat = skill?.lore ? loreName(label) : label;
   const lie = o.kind === "lie" && !o.repeat ? card.lies?.[o.sec] : null;
   const lieText = lie ? lie.lines.map(l => l.text ?? sections.find(s => s.key === o.sec)?.lines.find(x => x.id === l.id)?.text).filter(Boolean).join(" / ") || "Nothing notable." : "";
-  const w = whisperWords({ o, who: roller.name, target: target.name, section: sectionName(o.sec), bonus: o.bonus ? sectionName(o.bonus.sec) : "", lie: lieText, stat: `${stat}${assurance ? " (Assurance)" : ""}`, total, nat, dc, step, degree, loreEase, exposed: (o.exposed ?? []).map(sectionName) });
+  const w = whisperWords({ o, who: roller.name, target: target.name, section: sectionName(o.sec), bonus: o.bonus ? sectionName(o.bonus.sec) : "", lie: lieText, stat: statName(roller, slug, assurance), total, nat, dc, step, degree, loreEase, exposed: (o.exposed ?? []).map(sectionName) });
   await ChatMessage.implementation.create({
     speaker: { alias: "Recall Knowledge" },
     whisper: ChatMessage.getWhisperRecipients("GM").map(u => u.id),
@@ -313,6 +347,7 @@ export async function handleEdit({ op, kind, key, sec, text, targetUuid, img }) 
   return mutate(async all => {
     if (!all[kind] && !actor) return { write: false, ok: false, text: "That creature's card can't be found." };
     const card = (all[kind] ??= { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) });
+    freeCard(card, actor, img);
     const ch = key ? card.chars?.[key] : null;
     if (op === "unlock" && ch) { delete ch.crit; delete ch.failAt; }
     else if (op === "endRest" && ch) delete ch.failAt;
@@ -384,6 +419,7 @@ export async function learnInFight(list) {
       try {
         const card = all[kind] ?? { ...newCard({ name: actor.name, img: img ?? actor.img, ref: refOf(actor) }), src: sourceOf(actor) };
         if (!applyLesson(card, buildSections({ ...facts, lore: loreLines(card) }), { learn, hit })) continue;   /* the Lore may have changed while the creature was read */
+        freeCard(card, actor, img);
         all[kind] = card;
         changed.add(kind);
       } catch (e) { oops(e); }
@@ -409,8 +445,14 @@ async function spoilHp(kind) {
   }
 }
 
-/* another world actor that uses this card, for a card whose own creature has left it */
-const otherRef = (kind, actor) => game.actors.find(a => a.id !== actor.id && a.type === "npc" && kindOf(a, true) === kind)?.uuid ?? "";
+/* A card whose own creature has left it goes to another world actor that uses it. One kept off the cards leaves neither its name nor its picture
+ * there, and with nobody to take the card over it stays out of the players' sight (0.4.2). */
+function passOn(card, kind, actor) {
+  const users = game.actors.filter(a => a.id !== actor.id && a.type === "npc" && kindOf(a, true) === kind), other = users.find(a => !offCards(a)) ?? users[0];
+  card.ref = other?.uuid ?? "";
+  card.off = offCards(actor);
+  if (card.off && other) { card.name = other.name; card.img = pictureOf(other); }
+}
 /* A creature's world actor deleted: a card that is drawn from it moves to another world actor of the same
  * kind, else keeps its compendium entry and what the party learned (RK-3). Active GM's page only. */
 export async function onActorDeleted(actor) {
@@ -427,7 +469,7 @@ export async function onActorDeleted(actor) {
       if (!c) continue;
       const f = read[kind];
       if (f) recordSeen(c, buildSections(f), headOf(f));
-      c.ref = otherRef(kind, actor);
+      passOn(c, kind, actor);
     }
   });
 }
@@ -442,7 +484,7 @@ export async function onKindChanged(actor) {
   if (!left.length && !back) return;
   await mutate(async all => {
     let write = false;
-    for (const k of left) if (all[k]?.ref === uuid && kindOf(actor, true) !== k) { all[k].ref = otherRef(k, actor); write = true; }
+    for (const k of left) if (all[k]?.ref === uuid && kindOf(actor, true) !== k) { passOn(all[k], k, actor); write = true; }
     if (back && all[kind] && kindOf(actor, true) === kind && !(await refActor(all[kind], kind))) { all[kind].ref = uuid; write = true; }
     return { write };
   });

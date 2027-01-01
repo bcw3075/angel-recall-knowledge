@@ -447,6 +447,12 @@ export function outcomeWords(o, who, what, sectionName, bonusName) {
   return `${who} can't recall anything certain about ${what}.`;
 }
 
+/* who rolled what against which DC, and how it went */
+function rollWords({ who, target, section, stat, total, nat, dc, step, degree, loreEase }) {
+  const hard = `${stepWord(step) ? `, ${stepWord(step)}` : ""}${loreEase ? ` (${loreEase.replace("-", " ")} Lore)` : ""}`;
+  return `${who} on ${target}, ${section}: ${stat} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc}${hard}: ${DEGREE_WORDS[degree]}.`;
+}
+
 /* The GM's whisper about a try: what to say at the table first, then who rolled what, then what follows from it. */
 export function whisperWords({ o, who, target, section, bonus = "", lie = "", stat, total, nat = null, dc, step = 0, degree, loreEase = null, exposed = [] }) {
   const shown = [section, o.identifiedNow && o.sec !== "identity" ? "the creature's name" : "", bonus ? `one line of ${bonus}` : ""].filter(Boolean);
@@ -454,8 +460,7 @@ export function whisperWords({ o, who, target, section, bonus = "", lie = "", st
     : o.kind !== "lie" ? "Tell them: nothing certain."
     : o.repeat ? "Tell them: nothing new."
     : o.truthful ? `Shown to the party: ${section}.` : `Tell them this lie: ${lie}`;
-  const hard = `${stepWord(step) ? `, ${stepWord(step)}` : ""}${loreEase ? ` (${loreEase.replace("-", " ")} Lore)` : ""}`;
-  const roll = `${who} on ${target}, ${section}: ${stat} ${total}${nat != null ? ` (d20 ${nat})` : ""} vs DC ${dc}${hard}: ${DEGREE_WORDS[degree]}.`;
+  const roll = rollWords({ who, target, section, stat, total, nat, dc, step, degree, loreEase });
   const lock = `${who} is locked out of this creature until you unlock them.`;
   const note = o.kind === "truth" ? (exposed.length ? `They now see that what they believed about ${exposed.join(" and ")} was wrong.` : "")
     : o.kind === "locked" ? `${who} is under a critical-failure lock: every try reads as a failure until you unlock them.`
@@ -463,4 +468,14 @@ export function whisperWords({ o, who, target, section, bonus = "", lie = "", st
     : o.noLie ? `The last lie there has already turned out wrong, so no new one was told. ${lock}`
     : degree === 0 ? `The creature isn't known yet, so no lie was told. ${lock}` : `${who} can try again after resting 10 minutes.`;
   return { lead, roll, note };
+}
+
+/* A GM's try on a creature kept off the cards: for the GMs only (0.4.2). `answer` is the line in the card's window. */
+export function secretWords({ who, target, section, stat, total, nat = null, dc, step = 0, degree, loreEase = null }) {
+  return {
+    lead: `Only you see this: ${target} is kept off the cards.`,
+    roll: rollWords({ who, target, section, stat, total, nat, dc, step, degree, loreEase }),
+    note: "The players were told nothing, and its card hasn't changed.",
+    answer: `${who}: ${DEGREE_WORDS[degree]}. ${target} is kept off the cards, so only you see this and its card hasn't changed.`,
+  };
 }

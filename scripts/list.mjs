@@ -1,7 +1,7 @@
 /* "What we know": every card the party has, opened from the token controls' brain button or PF2e HUD's
  * Recall Knowledge button when nothing is targeted. Players see only cards they have learned something on; a GM sees every card. */
 import { ID, esc } from "./ids.mjs";
-import { cards, offCards } from "./store.mjs";
+import { cards, cardOff } from "./store.mjs";
 import { SECTIONS, SECTION_KEYS } from "./sections.mjs";
 import { rowsFor } from "./rules.mjs";
 import { openKind } from "./card.mjs";
@@ -11,14 +11,9 @@ const HOW = `<p class="hint rk-note rk-how">To ask about a creature, target it a
 let app = null;
 
 /* a player doesn't get a row for a card whose creature the GM keeps off the cards (RK-10) */
-function hiddenFromPlayers(c) {
-  const a = c?.ref ? fromUuidSync(c.ref, { strict: false }) : null;
-  return !!a && offCards(a);
-}
-
 function shownRows() {
   const all = cards(), gm = game.user.isGM;
-  return rowsFor(all, gm, SECTION_KEYS).filter(r => gm || !hiddenFromPlayers(all[r.kind]));
+  return rowsFor(all, gm, SECTION_KEYS).filter(r => gm || !cardOff(all[r.kind]));
 }
 
 const rowsHeight = () => Math.min(520, 90 + 57 * Math.max(1, shownRows().length));

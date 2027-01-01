@@ -6,9 +6,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { buildSections, SECTION_KEYS, SECTION_HINTS, attackText, damageText, slugOf, textKey } from "../../scripts/sections.mjs";
 import { degreeOf, likelihood, dcFor, newCard, charState, applyAttempt, sectionView, lieLines, bonusLine, outcomeWords, whisperWords, stepWord, lieValue, settleLies, partyState, rowsFor, recordSeen, seenSections, lostLines, migrateCards, lieIsTruth, CARD_VERSION, REST_SECONDS, D, BEST_KNOWN } from "../../scripts/rules.mjs";
-import { kindOf, namedFor, handleEdit, handleAttempt, cards, settleKind, migrate, onActorDeleted, grantLore } from "../../scripts/store.mjs";
+import { kindOf, namedFor, handleEdit, handleAttempt, cards, settleKind, migrate, onActorDeleted, onKindChanged, cardOff, grantLore } from "../../scripts/store.mjs";
 import { readFacts, plain, cutText, unlink, tempPart, withDCs } from "../../scripts/facts.mjs";
-import "../../scripts/card.mjs";
+import { CardApp } from "../../scripts/card.mjs";
 import "../../scripts/list.mjs";
 import "../../scripts/lore.mjs";
 import "../../scripts/entry.mjs";
@@ -495,6 +495,81 @@ t("review 1, finding 9: a try's refusals", async () => {
   finally { Date.now = realNow; }
   const ok = await go(tok("f", false, "s1"));
   assert.equal(ok.ok, true); assert.equal(cards()[KEY].known.defences, "all"); assert.equal(cards()[KEY].seen.defences.length, 2);
+});
+
+t("0.4.2: a GM's roll on a creature kept off the cards stays with the GM", async () => {
+  const C = ChatMessage.implementation, keep = [C.create, ChatMessage.getWhisperRecipients], sentOut = [];
+  C.create = async d => { sentOut.push(d); return {}; }; ChatMessage.getWhisperRecipients = () => [{ id: "gm1" }];
+  const isPublic = m => !m.whisper?.length;
+  try {
+    actors.clear(); resetSettings({}); uuids.set(SRC, { name: "Goblin Warrior" });
+    const hero = fakeActor({ id: "h1", name: "Ash", type: "character", testUserPermission: () => true, skills: { nature: { label: "Nature" } }, itemTypes: { feat: [] } });
+    uuids.set(hero.uuid, hero);
+    const gm = { id: "gm1", isGM: true }, player = { id: "p1", isGM: false, viewedScene: "s1" };
+    const ask = (a, user, total = 20, nat = 10) => handleAttempt({ targetUuid: a.uuid, actorUuid: hero.uuid, section: "defences", statistic: "nature", total, nat }, user);
+    const secret = goblin("off1", "Odo the Goblin Warrior"); secret.flags["angel-recall-knowledge"].none = true;
+    /* every degree, with no card yet */
+    for (const [total, nat] of [[40, 20], [20, 10], [12, 10], [2, 1]]) {
+      const r = await ask(secret, gm, total, nat);
+      assert.equal(r.ok, true); assert.match(r.text, /kept off the cards/);
+    }
+    assert.equal(sentOut.filter(isPublic).length, 0, "nothing in public chat"); assert.equal(sentOut.length, 4, "the GM is told each time");
+    assert.match(sentOut[1].content, /Odo the Goblin Warrior/); assert.match(sentOut[1].content, /: success\./); assert.doesNotMatch(sentOut[3].content, /Unlock|Tell them this lie/);
+    assert.deepEqual(cards(), {}, "no card made, no lock kept"); assert.equal(secret.getFlag("angel-recall-knowledge", "kind"), undefined, "its card isn't settled by it");
+    assert.match((await ask(secret, player)).text, /can't be found/, "a player still can't");
+    /* the shared card of its plain kind isn't taught or renamed by it */
+    const plainOne = goblin("on1", "Goblin Warrior");
+    resetSettings({ [KEY]: { ...newCard({ name: "Goblin Warrior", ref: plainOne.uuid }), src: SRC } });
+    const before = JSON.stringify(cards());
+    await ask(secret, gm); assert.equal(JSON.stringify(cards()), before);
+    /* unmarked again, a try is public as always */
+    sentOut.length = 0; secret.flags["angel-recall-knowledge"].none = false;
+    await ask(secret, gm); assert.equal(sentOut.filter(isPublic).length, 1); assert.equal(cards()[KEY].known.defences, "all");
+  } finally { [C.create, ChatMessage.getWhisperRecipients] = keep; }
+});
+t("0.4.2: a card doesn't keep the name of a creature kept off the cards", async () => {
+  const C = ChatMessage.implementation, keep = C.create, sentOut = []; C.create = async d => { sentOut.push(d); return {}; };
+  try {
+    const hero = uuids.get("Actor.h1"), gm = { id: "gm1", isGM: true };
+    const ask = a => handleAttempt({ targetUuid: a.uuid, actorUuid: hero.uuid, section: "attacks", statistic: "nature", total: 20, nat: 10 }, gm);
+    const known = a => ({ ...newCard({ name: a.name, ref: a.uuid }), src: SRC, identified: true, known: { defences: "all" } });
+    actors.clear();
+    const secret = goblin("off2", "Odo the Goblin Warrior"); secret.flags["angel-recall-knowledge"].none = true;
+    /* another of its kind is asked about: the card takes that one's name, so the public line does too */
+    const other = goblin("on2", "Goblin Warrior A");
+    resetSettings({ [KEY]: known(secret) });
+    await ask(other); assert.equal(cards()[KEY].name, "Goblin Warrior A"); assert.doesNotMatch(JSON.stringify(sentOut), /Odo/);
+    /* the creature is deleted: its card goes to another of its kind under that one's name... */
+    resetSettings({ [KEY]: known(secret) }); await onActorDeleted(secret);
+    assert.equal(cards()[KEY].ref, other.uuid); assert.equal(cards()[KEY].name, "Goblin Warrior A"); assert.equal(cardOff(cards()[KEY]), false);
+    /* ...or, with none left, stays off the players' list and closed to them */
+    actors.delete("on2"); uuids.delete(other.uuid);
+    resetSettings({ [KEY]: known(secret) }); await onActorDeleted(secret);
+    assert.equal(cards()[KEY].ref, ""); assert.equal(cardOff(cards()[KEY]), true);
+    /* a creature that isn't kept off leaves its card in sight, as before */
+    secret.flags["angel-recall-knowledge"].none = false; resetSettings({ [KEY]: known(secret) }); await onActorDeleted(secret);
+    assert.equal(cardOff(cards()[KEY]), false);
+    /* an unmarked heir comes before a marked one */
+    const marked = goblin("off3", "Pim the Goblin Warrior"); marked.flags["angel-recall-knowledge"].none = true; const fair = goblin("on4", "Goblin Warrior C"); fair.prototypeToken = { texture: { src: "gob-*.webp" } };
+    secret.flags["angel-recall-knowledge"].none = true; resetSettings({ [KEY]: known(secret) }); await onActorDeleted(secret);
+    assert.equal(cards()[KEY].ref, fair.uuid); assert.equal(cards()[KEY].img, "g.png"); assert.equal(cardOff(cards()[KEY]), false);
+    for (const a of [marked, fair]) { actors.delete(a.id); uuids.delete(a.uuid); }
+    /* out of sight with nobody left, then the GM shows a section on a new one of its kind: in sight under that one's name */
+    resetSettings({ [KEY]: known(secret) }); await onActorDeleted(secret); assert.equal(cardOff(cards()[KEY]), true);
+    const shown = goblin("on5", "Goblin Warrior D"); await handleEdit({ op: "show", kind: KEY, sec: "attacks", targetUuid: shown.uuid });
+    assert.equal(cards()[KEY].name, "Goblin Warrior D"); assert.equal(cardOff(cards()[KEY]), false); actors.delete("on5"); uuids.delete(shown.uuid);
+    /* a player's open window isn't drawn from one that is kept off: it closes; a GM's stays */
+    resetSettings({ [KEY]: known(secret) });
+    let closed = 0, drawn = 0; const win = Object.assign(Object.create(CardApp.prototype), { kind: KEY, actor: null, token: null, rendered: true, close() { closed++; }, render() { drawn++; }, inHand: () => false, redrawLater() {} });
+    game.user.isGM = false; try { win.redrawSoon({ force: true }); } finally { game.user.isGM = true; }
+    assert.deepEqual([closed, drawn], [1, 0]); win.redrawSoon({ force: true }); assert.deepEqual([closed, drawn], [1, 1]);
+    /* given a card of its own, it leaves the shared one the same way */
+    secret.flags["angel-recall-knowledge"].none = true; resetSettings({ [KEY]: known(secret) }); secret.flags["angel-recall-knowledge"].kind = "own";
+    await onKindChanged(secret); assert.equal(cardOff(cards()[KEY]), true); delete secret.flags["angel-recall-knowledge"].kind;
+    /* met again in another creature: in sight again */
+    secret.flags["angel-recall-knowledge"].none = true; resetSettings({ [KEY]: known(secret) }); await onActorDeleted(secret);
+    const later2 = goblin("on3", "Goblin Warrior B"); await ask(later2); assert.equal(cardOff(cards()[KEY]), false); assert.equal(cards()[KEY].name, "Goblin Warrior B");
+  } finally { C.create = keep; }
 });
 
 /* a stand-in PF2e creature for readFacts */

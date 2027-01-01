@@ -7,7 +7,7 @@ import { buildSections, SECTIONS, SECTION_KEYS, sectionName, sectionHint } from 
 import { newCard, charState, sectionView, partyState, seenSections, lostLines, activeLie, lineKnown, likelihood, dcFor, stepWord, REST_SECONDS } from "./rules.mjs";
 import { bySight, seenBits } from "./sight.mjs";
 import { refreshList } from "./list.mjs";
-import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, sourceOf, baseActorOf, refOf, refActor } from "./store.mjs";
+import { cardOf, kindOf, request, recallSkills, assuranceSkills, assuranceTotal, baseDC, charKey, resolveActor, isCardable, offCards, cardOff, sourceOf, baseActorOf, refOf, refActor } from "./store.mjs";
 import { rollCheck } from "./roll.mjs";
 import { requestLore, cancelLore } from "./lore.mjs";
 import { openingPlace, rememberPlace, mapLeft } from "./place.mjs";
@@ -95,7 +95,7 @@ export async function openKind(kind) {
   const card = cardOf(kind);
   if (!card) { ui.notifications.warn("That card was forgotten."); return null; }
   const actor = await actorForCard(card, kind);
-  if (actor && !isCardable(actor)) { ui.notifications.warn("Target one creature to recall knowledge about it."); return null; }
+  if ((actor && !isCardable(actor)) || (!game.user.isGM && cardOff(card))) { ui.notifications.warn("Target one creature to recall knowledge about it."); return null; }
   /* no sheet to read: the card as last seen, from what it kept (rk-6, kept for good) */
   return showApp({ kind, actor });
 }
@@ -165,6 +165,8 @@ export class CardApp extends foundry.applications.api.ApplicationV2 {
     this.waits = 0;
     if (this.inHand()) { this.wants ??= {}; this.redrawLater(); return; }
     if (!this.actor && !cardOf(this.kind)) { this.wants = null; this.close(); return; }   /* its creature is gone and nothing was kept: nothing to show (0.4.0) */
+    /* a player's window about to be drawn from a creature kept off the cards, or from what was kept of one (0.4.2) */
+    if (!this.actor && !game.user.isGM && cardOff(cardOf(this.kind))) { this.wants = null; this.close(); return; }
     const { force, follow } = this.wants ?? {};
     this.wants = null;
     if (!force && this.drawn === this.cardSig()) return;
