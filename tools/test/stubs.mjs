@@ -27,7 +27,7 @@ export const actors = new Map();
 globalThis.game = {
   i18n: { localize: k => k },
   user: { id: "gm1", isGM: true, name: "GM" },
-  users: { activeGM: { id: "gm1", isSelf: true }, get: () => null, some: () => false },
+  users: { activeGM: { id: "gm1", isSelf: true }, get: () => null, some: () => false, filter: () => [] },
   settings: {
     get: (m, k) => structuredClone(settings[`${m}.${k}`]),
     set: async (m, k, v) => { settings[`${m}.${k}`] = structuredClone(v); written.push(k); return v; },

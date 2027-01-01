@@ -527,6 +527,40 @@ t("0.4.2: a GM's roll on a creature kept off the cards stays with the GM", async
     await ask(secret, gm); assert.equal(sentOut.filter(isPublic).length, 1); assert.equal(cards()[KEY].known.defences, "all");
   } finally { [C.create, ChatMessage.getWhisperRecipients] = keep; }
 });
+t("0.4.3: a GM's roll on a hidden creature stays with the GM", async () => {
+  const C = ChatMessage.implementation, keep = [C.create, ChatMessage.getWhisperRecipients, game.scenes], sentOut = [];
+  C.create = async d => { sentOut.push(d); return {}; }; ChatMessage.getWhisperRecipients = () => [{ id: "gm1" }];
+  const isPublic = m => !m.whisper?.length;
+  try {
+    actors.clear(); resetSettings({}); uuids.set(SRC, { name: "Goblin Warrior" });
+    const hero = uuids.get("Actor.h1"), gm = { id: "gm1", isGM: true }, player = { id: "p1", isGM: false, viewedScene: "s1" };
+    const gob = goblin("hid1", "Goblin Warrior A"), here = { id: "s1", tokens: [] }, other = { id: "s2", tokens: [] };
+    const tok = { documentName: "Token", uuid: "Scene.s1.Token.h1", actorId: gob.id, actor: gob, hidden: true, parent: here, texture: { src: "t.png" } };
+    here.tokens.push(tok); uuids.set(tok.uuid, tok);
+    game.scenes = Object.assign([here, other], { active: here, get: id => [here, other].find(s => s.id === id) });
+    const ask = (uuid, user = gm, total = 20, nat = 10) => handleAttempt({ targetUuid: uuid, actorUuid: hero.uuid, section: "defences", statistic: "nature", total, nat }, user);
+    /* its token hidden: every degree is the GM's alone, and no card is made */
+    for (const [total, nat] of [[40, 20], [20, 10], [12, 10], [2, 1]]) assert.match((await ask(tok.uuid, gm, total, nat)).text, /Goblin Warrior A is hidden, so only you see this/);
+    assert.equal(sentOut.length, 4); assert.equal(sentOut.filter(isPublic).length, 0); assert.match(sentOut[0].content, /Goblin Warrior A is hidden\./); assert.doesNotMatch(sentOut[0].content, /kept off/); assert.deepEqual(cards(), {});
+    assert.match((await ask(tok.uuid, player)).text, /can't be found/);
+    /* marked as well: the mark is the reason given */
+    gob.flags["angel-recall-knowledge"].none = true; assert.match((await ask(tok.uuid)).text, /kept off the cards/); gob.flags["angel-recall-knowledge"].none = false;
+    /* asked about without its token: as long as the players can't see one and don't know its kind */
+    sentOut.length = 0; await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 0);
+    other.tokens.push({ ...tok, hidden: false, parent: other }); await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 0, "one in sight on a scene the players aren't on doesn't count");
+    here.tokens.push({ ...tok, uuid: "Scene.s1.Token.h2", hidden: false }); await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 1, "one of it stands in sight");
+    here.tokens.pop(); sentOut.length = 0; await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 1, "the players have its card already");
+    sentOut.length = 0; await ask(tok.uuid); assert.equal(sentOut.filter(isPublic).length, 0, "...but this very one is hidden");
+    /* a card the players don't see, because of who it is named after, isn't one they know (review F1); a failed try they heard of is (F2); a scene a player looks at counts like the active one (F3) */
+    const odd = goblin("hid2", "Odo the Goblin Warrior"); odd.flags["angel-recall-knowledge"].none = true;
+    resetSettings({ [KEY]: { ...newCard({ name: odd.name, ref: odd.uuid }), src: SRC, identified: true } }); sentOut.length = 0; await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 0);
+    resetSettings({ [KEY]: { ...newCard({ name: gob.name, ref: gob.uuid }), src: SRC, chars: { h9: { failAt: 0 } } } }); await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 1);
+    resetSettings({}); sentOut.length = 0; const users = game.users; game.users = [{ id: "p1", isGM: false, active: true, viewedScene: "s2" }]; try { await ask(gob.uuid); } finally { game.users = users; } assert.equal(sentOut.filter(isPublic).length, 1);
+    /* shown to the players, and a creature with no token at all: public as always */
+    sentOut.length = 0; tok.hidden = false; await ask(tok.uuid); assert.equal(sentOut.filter(isPublic).length, 1);
+    resetSettings({}); sentOut.length = 0; here.tokens.length = other.tokens.length = 0; await ask(gob.uuid); assert.equal(sentOut.filter(isPublic).length, 1); assert.equal(cards()[KEY].known.defences, "all");
+  } finally { [C.create, ChatMessage.getWhisperRecipients, game.scenes] = keep; }
+});
 t("0.4.2: a card doesn't keep the name of a creature kept off the cards", async () => {
   const C = ChatMessage.implementation, keep = C.create, sentOut = []; C.create = async d => { sentOut.push(d); return {}; };
   try {
@@ -913,7 +947,7 @@ function fight({ hp = 20, started = true, hidden = false } = {}) {
   const token = { id: "T1", documentName: "Token", uuid: "Scene.S1.Token.T1", hidden, actor: g, texture: { src: "t.png" }, parent: { id: "S1", tokens: [] } };
   uuids.set(token.uuid, token);
   const combat = { started, flags: {}, combatants: [{ tokenId: "T1", sceneId: "S1" }], async update(u) { for (const [k, v] of Object.entries(u)) ((this.flags["angel-recall-knowledge"] ??= {}).hp ??= {})[k.split(".").pop()] = JSON.parse(JSON.stringify(v)); } };
-  game.combats = [combat]; game.scenes = { get: () => ({ tokens: { get: id => (id === "T1" ? token : null) } }) }; game.messages = { contents: [] };
+  game.combats = [combat]; game.scenes = { some: () => false, active: null, get: () => ({ tokens: { get: id => (id === "T1" ? token : null) } }) }; game.messages = { contents: [] };
   game.pf2e.settings = { iwr: true, metagame: { results: true } };
   resetSettings({}); written.length = 0;
   let n = 0;

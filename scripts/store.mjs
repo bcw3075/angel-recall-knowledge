@@ -1,7 +1,7 @@
 /* The shared cards (one per kind of creature, kept for good: rk-6) and the one writer: the active GM's
  * page. Players' tries and GM edits from other pages reach it over the module's socket. */
 import { ID, SOCKET, esc, safeKey, loreName } from "./ids.mjs";
-import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords, secretWords, settleFightLies } from "./rules.mjs";
+import { newCard, applyAttempt, charState, dcFor, degreeOf, outcomeWords, settleLies, recordSeen, setLoreText, clockSetBack, migrateCards, CARD_VERSION, whisperWords, secretWords, settleFightLies, rowsFor } from "./rules.mjs";
 import { clearSight, notePlain } from "./sight.mjs";
 import { buildSections, sectionName, SECTION_KEYS } from "./sections.mjs";
 import { readFacts, headOf } from "./facts.mjs";
@@ -86,6 +86,16 @@ export function mayAsk(target, targetUuid, user) {
   const tokenDoc = fromUuidSync(targetUuid, { strict: false });
   if (tokenDoc?.documentName === "Token") return !tokenDoc.hidden && tokenDoc.parent?.id === user.viewedScene;
   return !!cardOf(kindOf(target, true));
+}
+/* A creature hidden from the players (0.4.3): its token is. Asked about without a token (its card opened from the list): one of its tokens is, none
+ * is in sight on a scene the players are on, and they know nothing of its card: no row for it, and no try of theirs on it that was answered in public. */
+function unseen(target, tokenDoc) {
+  if (tokenDoc) return !!tokenDoc.hidden;
+  const id = baseActorOf(target)?.id ?? target.id, of = scene => (scene?.tokens ?? []).filter(t => t.actorId === id);
+  const shown = new Set([game.scenes?.active?.id, ...game.users.filter(u => u.active && !u.isGM).map(u => u.viewedScene)]);
+  if (!game.scenes?.some(s => of(s).some(t => t.hidden)) || game.scenes.some(s => shown.has(s.id) && of(s).some(t => !t.hidden))) return false;
+  const kind = kindOf(target, true), card = cardOf(kind);
+  return !card || cardOff(card) || !(Object.keys(card.chars ?? {}).length || rowsFor({ [kind]: card }, false, SECTION_KEYS).length);
 }
 /* A creature the GM keeps off the cards (disguised, secret): it acts exactly like a non-creature. */
 export const offCards = actor => !!(actor?.getFlag?.(ID, "none") || baseActorOf(actor)?.getFlag?.(ID, "none"));
@@ -215,7 +225,8 @@ export async function handleAttempt(data, user) {
   const sec = data.section;
   if (!SECTION_KEYS.includes(sec)) return { ok: false, text: "Unknown section." };
   const slug = String(data.statistic ?? "");
-  const secret = offCards(target);   /* only a GM gets this far with one kept off the cards: the try stays with the GM (0.4.2) */
+  /* only a GM gets this far with one kept off the cards (0.4.2) or hidden (0.4.3): the try stays with the GM */
+  const secret = offCards(target) ? "is kept off the cards" : user.isGM && unseen(target, isToken ? tokenDoc : null) ? "is hidden" : "";
   if (!secret) await settleKind(target);
   const kind = kindOf(target, true);
   let loreEase = null;
@@ -237,7 +248,7 @@ export async function handleAttempt(data, user) {
   if (!Number.isFinite(total)) return { ok: false, text: "No roll." };
   const now = game.time.worldTime;
   const key = charKey(roller);
-  if (secret) return secretTry({ roller, target, kind, sec, base, key, now, total, nat, slug, loreEase, assurance: !!data.assurance });
+  if (secret) return secretTry({ why: secret, roller, target, kind, sec, base, key, now, total, nat, slug, loreEase, assurance: !!data.assurance });
   /* the creature is read before the one write queue, without enriching its descriptions (RK-18) */
   const facts = await readFacts(target, { lore: cardOf(kind)?.lore ?? "", enrich: false });
   const had = !!cardOf(kind);
@@ -273,11 +284,11 @@ export async function handleAttempt(data, user) {
   return { ok: true, text, kind: o.kind === "lie" ? "truth" : o.kind === "locked" ? "nothing" : o.kind, cardKind: kind };
 }
 
-/* A GM's try on a creature kept off the cards (0.4.2): for the players it isn't a creature, so nothing is said in public chat and its card, which
+/* A GM's try on a creature kept off the cards (0.4.2) or hidden (0.4.3): for the players it isn't there, so nothing is said in public chat and its card, which
  * another creature may share, learns nothing and locks nobody. The GMs alone get the roll and its degree. */
-async function secretTry({ roller, target, kind, sec, base, key, now, total, nat, slug, loreEase, assurance }) {
+async function secretTry({ why, roller, target, kind, sec, base, key, now, total, nat, slug, loreEase, assurance }) {
   const { step } = charState(cardOf(kind) ?? newCard({}), key, now), dc = dcFor(base, step), degree = degreeOf(total, dc, nat);
-  const w = secretWords({ who: roller.name, target: target.name, section: sectionName(sec), stat: statName(roller, slug, assurance), total, nat, dc, step, degree, loreEase });
+  const w = secretWords({ why, who: roller.name, target: target.name, section: sectionName(sec), stat: statName(roller, slug, assurance), total, nat, dc, step, degree, loreEase });
   await ChatMessage.implementation.create({
     speaker: { alias: "Recall Knowledge" },
     whisper: ChatMessage.getWhisperRecipients("GM").map(u => u.id),

@@ -470,12 +470,12 @@ export function whisperWords({ o, who, target, section, bonus = "", lie = "", st
   return { lead, roll, note };
 }
 
-/* A GM's try on a creature kept off the cards: for the GMs only (0.4.2). `answer` is the line in the card's window. */
-export function secretWords({ who, target, section, stat, total, nat = null, dc, step = 0, degree, loreEase = null }) {
+/* A GM's try on a creature the players aren't to know of: for the GMs only (0.4.2). `why`: "is kept off the cards" or "is hidden" (0.4.3); `answer` is the line in the card's window. */
+export function secretWords({ why = "is kept off the cards", who, target, section, stat, total, nat = null, dc, step = 0, degree, loreEase = null }) {
   return {
-    lead: `Only you see this: ${target} is kept off the cards.`,
+    lead: `Only you see this: ${target} ${why}.`,
     roll: rollWords({ who, target, section, stat, total, nat, dc, step, degree, loreEase }),
     note: "The players were told nothing, and its card hasn't changed.",
-    answer: `${who}: ${DEGREE_WORDS[degree]}. ${target} is kept off the cards, so only you see this and its card hasn't changed.`,
+    answer: `${who}: ${DEGREE_WORDS[degree]}. ${target} ${why}, so only you see this and its card hasn't changed.`,
   };
 }
